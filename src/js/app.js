@@ -1,0 +1,1183 @@
+// Reifenplatzer – Hauptlogik der Oberfläche
+import { $, $$, uid, esc, fmtTime, fmtDur, debounce, clamp, el, textOn, PALETTE, keyLabel, deepClone } from './util.js';
+import { defaultPanels } from './defaults.js';
+import { Drawer, drawShapes } from './draw.js';
+import { Timeline } from './timeline.js';
+import { initCompare } from './compare.js';
+import { initStats, buildCsv, buildReportHtml } from './stats.js';
+import { initPanelEditor } from './panels.js';
+
+const api = window.rp;
+const video = $('#video');
+
+// ------------------------------------------------------------------ Zustand
+const S = {
+  project: null,
+  panels: [],
+  settings: {},
+  videoId: null,
+  selectedId: null,
+  filter: { tag: '', desc: '', video: '', fav: false },
+  playing: null,          // { queue: [eventIds], idx, busy }
+  running: {},            // Dauer-Buttons: buttonId -> eventId
+  undo: [],
+  view: 'analyse',
+  loop: false,
+  holdDraw: true,
+  holdSecs: 3,
+  drawVisible: true,
+  currentAnn: null,
+  holdTimer: null,
+  missing: false
+};
+
+const ctx = { S, api, video };
+
+// ------------------------------------------------------------------ Hilfen
+function toast(msg, ms = 2600) {
+  const t = $('#toast');
+  t.innerHTML = msg;
+  t.classList.remove('hidden');
+  clearTimeout(toast._h);
+  toast._h = setTimeout(() => t.classList.add('hidden'), ms);
+}
+
+function openModal(node, { wide = false } = {}) {
+  const m = $('#modal');
+  m.innerHTML = '';
+  m.style.minWidth = wide ? '640px' : '';
+  m.appendChild(node);
+  $('#modalBack').classList.remove('hidden');
+  const f = m.querySelector('input[type=text]');
+  if (f) setTimeout(() => { f.focus(); f.select(); }, 30);
+}
+function closeModal() {
+  $('#modalBack').classList.add('hidden');
+  $('#modal').innerHTML = '';
+  if (closeModal._onClose) { const f = closeModal._onClose; closeModal._onClose = null; f(); }
+}
+function modalOpen() { return !$('#modalBack').classList.contains('hidden'); }
+$('#modalBack').addEventListener('mousedown', (e) => { if (e.target.id === 'modalBack') closeModal(); });
+
+function askText(title, value = '', placeholder = '') {
+  return new Promise((resolve) => {
+    const input = el('input', { type: 'text', value, placeholder });
+    let done = false;
+    const finish = (v) => { if (done) return; done = true; closeModal._onClose = null; closeModal(); resolve(v); };
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') finish(input.value.trim() || null);
+      if (e.key === 'Escape') finish(null);
+    });
+    openModal(el('div', {}, [
+      el('h2', { text: title }), input,
+      el('div', { class: 'actions' }, [
+        el('button', { class: 'btn', text: 'Abbrechen', onclick: () => finish(null) }),
+        el('button', { class: 'btn primary', text: 'OK', onclick: () => finish(input.value.trim() || null) })
+      ])
+    ]));
+    closeModal._onClose = () => { if (!done) { done = true; resolve(null); } };
+  });
+}
+
+async function confirmBox(message, detail = '', ok = 'OK') {
+  return (await api.confirm({ message, detail, buttons: [ok, 'Abbrechen'] })) === 0;
+}
+
+Object.assign(ctx, { toast, openModal, closeModal, askText, confirmBox });
+
+// ------------------------------------------------------------------ Speichern
+const saveProjectNow = async () => {
+  if (!S.project) return;
+  S.project.updated = Date.now();
+  try { await api.saveProject(S.project); } catch (e) { toast('Speichern fehlgeschlagen: ' + esc(e.message)); }
+};
+const saveProject = debounce(saveProjectNow, 400);
+const saveSettings = debounce(() => api.saveSettings(S.settings), 400);
+const savePanels = debounce(() => api.savePanels(S.panels), 300);
+window.addEventListener('beforeunload', () => { saveProject.flush(); });
+
+function pushUndo() {
+  if (!S.project) return;
+  S.undo.push(JSON.stringify({ events: S.project.events, annotations: S.project.annotations }));
+  if (S.undo.length > 40) S.undo.shift();
+}
+function doUndo() {
+  const last = S.undo.pop();
+  if (!last) { toast('Nichts zum Rückgängigmachen'); return; }
+  const d = JSON.parse(last);
+  S.project.events = d.events;
+  S.project.annotations = d.annotations;
+  S.running = {};
+  if (!evById(S.selectedId)) S.selectedId = null;
+  S.currentAnn = null; lastShowKey = '';
+  saveProject();
+  refreshAnalyse();
+  toast('Rückgängig gemacht');
+}
+
+// ------------------------------------------------------------------ Zugriffe
+const panel = () => S.panels.find((p) => p.id === S.project?.panelId) || S.panels[0];
+const vidById = (id) => S.project?.videos.find((v) => v.id === id);
+const currentVideo = () => vidById(S.videoId);
+const evById = (id) => S.project?.events.find((e) => e.id === id);
+const annsFor = (vid) => (S.project?.annotations || []).filter((a) => a.videoId === vid && a.shapes.length);
+const fps = () => currentVideo()?.fps || 30;
+const duration = () => (isFinite(video.duration) ? video.duration : 0) || currentVideo()?.duration || 0;
+
+function descKey(d) { return d.g + ': ' + d.v; }
+
+function filteredEvents() {
+  if (!S.project) return [];
+  const f = S.filter;
+  const order = S.project.videos.map((v) => v.id);
+  return S.project.events
+    .filter((e) => (!f.tag || e.label === f.tag)
+      && (!f.desc || (e.desc || []).some((d) => descKey(d) === f.desc))
+      && (!f.video || f.video !== 'current' || e.videoId === S.videoId)
+      && (!f.fav || e.fav))
+    .sort((a, b) => (order.indexOf(a.videoId) - order.indexOf(b.videoId)) || (a.start - b.start));
+}
+
+Object.assign(ctx, { panel, vidById, currentVideo, evById, filteredEvents, saveProject, savePanels, saveSettings, descKey });
+
+// ------------------------------------------------------------------ Projekte
+function normalizeProject(p) {
+  p.videos = p.videos || [];
+  p.events = p.events || [];
+  p.annotations = p.annotations || [];
+  if (!p.panelId || !S.panels.some((x) => x.id === p.panelId)) p.panelId = S.panels[0]?.id;
+  return p;
+}
+
+function newProjectObj(name) {
+  return { id: uid('pr'), name, created: Date.now(), updated: Date.now(), panelId: S.panels[0]?.id, videos: [], events: [], annotations: [] };
+}
+
+async function openProject(p) {
+  if (S.project) await saveProject.flush();
+  S.project = normalizeProject(p);
+  S.selectedId = null;
+  S.running = {};
+  S.undo = [];
+  S.playing = null;
+  S.filter = { tag: '', desc: '', video: '', fav: false };
+  S.settings.lastProject = p.id;
+  saveSettings();
+  $('#projectName').textContent = p.name;
+  await saveProjectNow();
+  const first = S.project.videos.find((v) => v.id === S.project.lastVideoId) || S.project.videos[0];
+  await loadVideo(first ? first.id : null);
+  refreshAnalyse();
+  ctx.onProjectChanged && ctx.onProjectChanged();
+}
+
+async function showProjects() {
+  const list = await api.listProjects();
+  const box = el('div');
+  const render = () => {
+    box.innerHTML = '';
+    box.appendChild(el('h2', { text: 'Projekte' }));
+    if (!list.length) box.appendChild(el('div', { class: 'empty', text: 'Keine Projekte vorhanden.' }));
+    for (const it of list) {
+      const cur = S.project && it.id === S.project.id;
+      box.appendChild(el('div', { class: 'proj-row' + (cur ? ' cur' : '') }, [
+        el('span', { class: 'name', text: it.name }),
+        el('span', { class: 'muted small', text: `${it.events} Clips · ${new Date(it.updated).toLocaleDateString('de-DE')}` }),
+        el('button', { class: 'btn small', text: cur ? 'Geöffnet' : 'Öffnen', disabled: cur, onclick: async () => { closeModal(); await openProject(await api.loadProject(it.id)); } }),
+        el('button', { class: 'btn small ghost', text: 'Umbenennen', onclick: async () => {
+          const n = await askText('Projekt umbenennen', it.name);
+          if (!n) { showProjects(); return; }
+          const p = cur ? S.project : await api.loadProject(it.id);
+          p.name = n;
+          if (cur) { $('#projectName').textContent = n; await saveProjectNow(); } else await api.saveProject(p);
+          showProjects();
+        } }),
+        el('button', { class: 'btn small ghost', text: 'Export', onclick: async () => exportProject(cur ? S.project : await api.loadProject(it.id)) }),
+        el('button', { class: 'btn small danger', text: 'Löschen', disabled: cur, title: cur ? 'Das geöffnete Projekt kann nicht gelöscht werden' : '', onclick: async () => {
+          if (!(await confirmBox(`Projekt „${it.name}“ löschen?`, 'Die Videodateien selbst bleiben erhalten. Nur die Analyse wird gelöscht.', 'Löschen'))) return;
+          await api.deleteProject(it.id);
+          list.splice(list.indexOf(it), 1);
+          render();
+        } })
+      ]));
+    }
+    box.appendChild(el('div', { class: 'actions' }, [
+      el('button', { class: 'btn', text: 'Projekt importieren …', onclick: importProject }),
+      el('button', { class: 'btn primary', text: '+ Neues Projekt', onclick: async () => {
+        const n = await askText('Neues Projekt', 'Spiel ' + new Date().toLocaleDateString('de-DE'), 'z. B. EV Weiden – Selb');
+        if (!n) { showProjects(); return; }
+        await openProject(newProjectObj(n));
+        toast('Projekt angelegt – jetzt ein Video hinzufügen.');
+      } }),
+      el('button', { class: 'btn', text: 'Schließen', onclick: closeModal })
+    ]));
+  };
+  render();
+  openModal(box, { wide: true });
+}
+
+async function exportProject(p) {
+  const data = deepClone(p);
+  data.format = 'reifenplatzer-projekt';
+  data.panel = S.panels.find((x) => x.id === p.panelId) || null;
+  const r = await api.exportJson({ defaultName: p.name, data, ext: 'reifen' });
+  if (r) toast('Projekt exportiert. Die Videos bitte separat mitkopieren.');
+}
+
+async function importProject() {
+  const data = await api.importJson({ ext: 'reifen' });
+  if (!data) return;
+  if (!Array.isArray(data.events) || !Array.isArray(data.videos)) { toast('Das ist keine Reifenplatzer-Projektdatei.'); return; }
+  if (data.panel && !S.panels.some((x) => x.id === data.panel.id)) { S.panels.push(data.panel); savePanels(); refreshPanelSelect(); }
+  const list = await api.listProjects();
+  if (list.some((x) => x.id === data.id)) {
+    const keep = await confirmBox(`Ein Projekt „${data.name}“ gibt es schon.`, 'Als Kopie importieren?', 'Als Kopie importieren');
+    if (!keep) return;
+    data.id = uid('pr');
+    data.name += ' (Kopie)';
+  }
+  delete data.panel; delete data.format;
+  closeModal();
+  await openProject(data);
+  let missing = 0;
+  for (const v of S.project.videos) if (!(await api.exists(v.path))) missing++;
+  toast(missing ? `Importiert. ${missing} Video(s) nicht gefunden – mit „Video suchen …“ neu zuordnen.` : 'Projekt importiert.', 5000);
+}
+
+// ------------------------------------------------------------------ Videos
+async function addVideos(paths) {
+  if (!paths || !paths.length || !S.project) return;
+  let firstId = null;
+  for (const p of paths) {
+    const info = await api.probe(p);
+    const v = { id: uid('v'), path: p, name: await api.basename(p), fps: info.fps || 30, duration: info.duration, width: info.width, height: info.height, hasAudio: info.hasAudio, codec: info.codec };
+    S.project.videos.push(v);
+    firstId = firstId || v.id;
+  }
+  saveProject();
+  refreshVideoSelect();
+  await loadVideo(firstId);
+  refreshAnalyse();
+}
+
+function waitLoaded() {
+  return new Promise((resolve) => {
+    if (video.readyState >= 1) { resolve(true); return; }
+    const ok = () => { clean(); resolve(true); };
+    const bad = () => { clean(); resolve(false); };
+    const t = setTimeout(bad, 10000);
+    function clean() { clearTimeout(t); video.removeEventListener('loadedmetadata', ok); video.removeEventListener('error', bad); }
+    video.addEventListener('loadedmetadata', ok);
+    video.addEventListener('error', bad);
+  });
+}
+
+async function loadVideo(id) {
+  S.videoId = id;
+  S.playing = null;
+  S.currentAnn = null; lastShowKey = '';
+  clearTimeout(S.holdTimer);
+  $('#stageMsg').classList.add('hidden');
+  $('#btnRelink').classList.add('hidden');
+  $('#btnConvert').classList.add('hidden');
+  const v = currentVideo();
+  if (S.project) S.project.lastVideoId = id;
+  refreshVideoSelect();
+  $('#stageEmpty').classList.toggle('hidden', !!v);
+  if (!v) { video.removeAttribute('src'); video.load(); renderVideoInfo(); return false; }
+  S.missing = !(await api.exists(v.path));
+  if (S.missing) {
+    video.removeAttribute('src'); video.load();
+    showStageMsg(`Das Video <b>${esc(v.name)}</b> wurde nicht gefunden.<br><span class="muted small">${esc(v.path)}</span><br><br>Bitte über <b>„Video suchen …“</b> die Datei neu zuordnen.`);
+    $('#btnRelink').classList.remove('hidden');
+    renderVideoInfo();
+    return false;
+  }
+  video.src = await api.fileUrl(v.path);
+  video.playbackRate = +$('#speedSelect').value;
+  const ok = await waitLoaded();
+  video.playbackRate = +$('#speedSelect').value;
+  renderVideoInfo();
+  timeline.resetZoom();
+  return ok;
+}
+
+function showStageMsg(html) {
+  const m = $('#stageMsg');
+  m.innerHTML = html;
+  m.classList.remove('hidden');
+}
+
+function renderVideoInfo() {
+  const v = currentVideo();
+  $('#videoInfo').textContent = v ? `${v.width ? v.width + '×' + v.height + ' · ' : ''}${v.fps} fps · ${fmtTime(v.duration || duration(), false)}` : '';
+}
+
+video.addEventListener('error', () => {
+  const v = currentVideo();
+  if (!v || S.missing) return;
+  showStageMsg(`Dieses Video kann nicht direkt abgespielt werden (Format: ${esc(v.codec || 'unbekannt')}).<br><br>Klicke oben auf <b>„In MP4 umwandeln“</b>. Dabei wird eine abspielbare Kopie neben dem Original gespeichert.`);
+  $('#btnConvert').classList.remove('hidden');
+});
+
+function refreshVideoSelect() {
+  const sel = $('#videoSelect');
+  sel.innerHTML = '';
+  const vids = S.project?.videos || [];
+  if (!vids.length) sel.appendChild(el('option', { value: '', text: '– kein Video –' }));
+  vids.forEach((v, i) => sel.appendChild(el('option', { value: v.id, text: `${i + 1}. ${v.name}`, selected: v.id === S.videoId })));
+  $('#btnRemoveVideo').disabled = !vids.length;
+}
+
+$('#videoSelect').addEventListener('change', async (e) => { await loadVideo(e.target.value); refreshAnalyse(); });
+$('#btnAddVideo').addEventListener('click', async () => addVideos(await api.openVideos({ multi: true })));
+$('#btnAddVideo2').addEventListener('click', async () => addVideos(await api.openVideos({ multi: true })));
+$('#btnRemoveVideo').addEventListener('click', async () => {
+  const v = currentVideo();
+  if (!v) return;
+  const n = S.project.events.filter((e) => e.videoId === v.id).length;
+  if (!(await confirmBox(`„${v.name}“ aus dem Projekt entfernen?`, n ? `Dabei werden auch ${n} Clip(s) und die Zeichnungen dieses Videos gelöscht. Die Videodatei selbst bleibt erhalten.` : 'Die Videodatei selbst bleibt erhalten.', 'Entfernen'))) return;
+  pushUndo();
+  S.project.videos = S.project.videos.filter((x) => x.id !== v.id);
+  S.project.events = S.project.events.filter((x) => x.videoId !== v.id);
+  S.project.annotations = S.project.annotations.filter((x) => x.videoId !== v.id);
+  S.undo = [];
+  saveProject();
+  await loadVideo(S.project.videos[0]?.id || null);
+  refreshAnalyse();
+});
+$('#btnRelink').addEventListener('click', async () => {
+  const v = currentVideo();
+  if (!v) return;
+  const [p] = await api.openVideos({ multi: false });
+  if (!p) return;
+  const info = await api.probe(p);
+  if (v.duration && info.duration && Math.abs(v.duration - info.duration) > 2) {
+    if (!(await confirmBox('Die Länge des Videos passt nicht zum Original.', `Original: ${fmtTime(v.duration, false)} – Gewählt: ${fmtTime(info.duration, false)}. Trotzdem verwenden?`, 'Trotzdem verwenden'))) return;
+  }
+  Object.assign(v, { path: p, name: await api.basename(p), fps: info.fps || v.fps, duration: info.duration || v.duration, width: info.width, height: info.height, hasAudio: info.hasAudio, codec: info.codec });
+  saveProject();
+  await loadVideo(v.id);
+  refreshAnalyse();
+  toast('Video neu zugeordnet.');
+});
+$('#btnConvert').addEventListener('click', async () => {
+  const v = currentVideo();
+  if (!v) return;
+  $('#btnConvert').disabled = true;
+  try {
+    const out = await api.convert(v.path);
+    const info = await api.probe(out);
+    Object.assign(v, { path: out, name: await api.basename(out), fps: info.fps || v.fps, duration: info.duration || v.duration, width: info.width, height: info.height, hasAudio: info.hasAudio, codec: info.codec });
+    saveProject();
+    await loadVideo(v.id);
+    refreshAnalyse();
+    toast('Umgewandelt. Die Kopie liegt neben dem Original.');
+  } catch (e) {
+    toast('Umwandeln fehlgeschlagen.');
+    console.error(e);
+  } finally { $('#btnConvert').disabled = false; }
+});
+
+// Video per Drag & Drop
+const stage = $('#stage');
+stage.addEventListener('dragover', (e) => { e.preventDefault(); stage.classList.add('dragover'); });
+stage.addEventListener('dragleave', () => stage.classList.remove('dragover'));
+stage.addEventListener('drop', async (e) => {
+  e.preventDefault();
+  stage.classList.remove('dragover');
+  const paths = Array.from(e.dataTransfer.files || []).map((f) => api.pathForFile(f)).filter(Boolean);
+  if (paths.length) addVideos(paths);
+});
+
+// ------------------------------------------------------------------ Wiedergabe
+function play() {
+  if (!currentVideo() || S.missing) return;
+  clearTimeout(S.holdTimer);
+  video.play().catch(() => {});
+}
+function pause() { clearTimeout(S.holdTimer); video.pause(); }
+function togglePlay() { if (video.paused) play(); else pause(); }
+function seek(t, keepClip = false) {
+  if (!currentVideo()) return;
+  if (!keepClip) { S.playing = null; renderClipBadge(); }
+  video.currentTime = clamp(t, 0, duration());
+  lastT = video.currentTime;
+}
+function stepFrames(n) {
+  pause();
+  seek(video.currentTime + n / fps());
+}
+function setSpeed(dir) {
+  const sel = $('#speedSelect');
+  const i = clamp(sel.selectedIndex + dir, 0, sel.options.length - 1);
+  sel.selectedIndex = i;
+  video.playbackRate = +sel.value;
+  toast('Tempo ' + sel.options[i].text, 900);
+}
+
+Object.assign(ctx, { seek, play, pause });
+
+video.addEventListener('play', () => { $('#btnPlay').textContent = '❚❚'; });
+video.addEventListener('pause', () => { $('#btnPlay').textContent = '▶︎'; });
+video.addEventListener('seeked', () => { lastT = video.currentTime; });
+video.addEventListener('ratechange', () => {
+  const sel = $('#speedSelect');
+  if (+sel.value !== video.playbackRate) {
+    const o = Array.from(sel.options).find((x) => +x.value === video.playbackRate);
+    if (o) sel.value = o.value;
+  }
+});
+
+$('#btnPlay').addEventListener('click', togglePlay);
+$('#btnPrevFrame').addEventListener('click', () => stepFrames(-1));
+$('#btnNextFrame').addEventListener('click', () => stepFrames(1));
+$('#btnBack5').addEventListener('click', () => seek(video.currentTime - 5));
+$('#btnFwd5').addEventListener('click', () => seek(video.currentTime + 5));
+$('#speedSelect').addEventListener('change', (e) => { video.playbackRate = +e.target.value; });
+$('#btnLoop').addEventListener('click', (e) => { S.loop = !S.loop; e.currentTarget.classList.toggle('on', S.loop); });
+$('#btnHoldDraw').addEventListener('click', (e) => { S.holdDraw = !S.holdDraw; e.currentTarget.classList.toggle('on', S.holdDraw); S.settings.holdDraw = S.holdDraw; saveSettings(); });
+$('#holdSelect').addEventListener('change', (e) => { S.holdSecs = +e.target.value; S.settings.holdSecs = S.holdSecs; saveSettings(); });
+$('#btnMute').addEventListener('click', toggleMute);
+function toggleMute() { video.muted = !video.muted; $('#btnMute').textContent = video.muted ? '🔇' : '🔊'; }
+$('#btnFull').addEventListener('click', toggleFull);
+function toggleFull() {
+  if (document.fullscreenElement) document.exitFullscreen();
+  else $('.stage-wrap').requestFullscreen().catch(() => {});
+}
+stage.addEventListener('click', (e) => {
+  if (drawer.tool !== 'none') return;
+  if (e.target.closest('button') || !currentVideo()) return;
+  togglePlay();
+});
+stage.addEventListener('dblclick', (e) => { if (drawer.tool === 'none' && currentVideo()) toggleFull(); });
+
+// ------------------------------------------------------------------ Zeichnen
+let lastShowKey = '';
+const scratch = [];
+
+function annAt(t) {
+  const tol = Math.max(0.5 / fps(), 0.02);
+  return (S.project?.annotations || []).find((a) => a.videoId === S.videoId && Math.abs(a.t - t) < tol) || null;
+}
+function showKey(ann) { return (video.paused ? 'p' : 'r') + (ann ? ann.id : '') + (S.drawVisible ? '1' : '0'); }
+
+const drawer = new Drawer({
+  canvas: $('#drawCanvas'),
+  video,
+  onBegin: () => {
+    pause();
+    let ann = annAt(video.currentTime);
+    if (!ann) {
+      pushUndo();
+      S.project.annotations = S.project.annotations.filter((a) => a.shapes.length);
+      ann = { id: uid('a'), videoId: S.videoId, t: video.currentTime, shapes: [] };
+      S.project.annotations.push(ann);
+    } else {
+      pushUndo();
+    }
+    S.currentAnn = ann;
+    if (!S.drawVisible) { S.drawVisible = true; $('#drawHide').classList.add('on'); }
+    drawer.setShapes(ann.shapes, true);
+    lastShowKey = showKey(ann);
+  },
+  onChange: () => {
+    if (S.project) S.project.annotations = S.project.annotations.filter((a) => a.shapes.length || a === S.currentAnn);
+    saveProject();
+    timeline.render();
+  },
+  requestText: () => askText('Text auf dem Video', '', 'z. B. Lücke!')
+});
+ctx.drawer = drawer;
+
+function updateDrawingDisplay() {
+  if (drawer.drag) return;
+  const ann = video.paused ? annAt(video.currentTime) : null;
+  const key = showKey(ann);
+  if (key === lastShowKey) return;
+  lastShowKey = key;
+  S.currentAnn = ann;
+  scratch.length = 0;
+  drawer.setShapes(ann ? ann.shapes : scratch, S.drawVisible);
+}
+
+// Werkzeugleiste
+PALETTE.slice(0, 8).forEach((c, i) => {
+  const sw = el('i', { style: { background: c }, class: i === 0 ? 'on' : '', title: c });
+  sw.addEventListener('click', () => {
+    $$('#swatches i').forEach((x) => x.classList.remove('on'));
+    sw.classList.add('on');
+    drawer.color = c;
+    if (drawer.selected >= 0) { drawer.shapes[drawer.selected].color = c; drawer.render(); drawer.onChange(); }
+  });
+  $('#swatches').appendChild(sw);
+});
+$$('#drawTools [data-tool]').forEach((b) => b.addEventListener('click', () => setTool(b.dataset.tool)));
+function setTool(t) {
+  $$('#drawTools [data-tool]').forEach((x) => x.classList.toggle('active', x.dataset.tool === t));
+  drawer.setTool(t);
+  if (t !== 'none' && t !== 'select') pause();
+}
+$('#drawWidth').addEventListener('change', (e) => { drawer.width = +e.target.value; });
+$('#drawDash').addEventListener('click', (e) => { drawer.dash = !drawer.dash; e.currentTarget.classList.toggle('on', drawer.dash); });
+$('#drawUndo').addEventListener('click', () => drawer.undo());
+$('#drawClear').addEventListener('click', () => {
+  if (!S.currentAnn) { toast('An dieser Stelle gibt es keine Zeichnung.'); return; }
+  pushUndo();
+  drawer.clear();
+  S.project.annotations = S.project.annotations.filter((a) => a !== S.currentAnn);
+  S.currentAnn = null; lastShowKey = '';
+  saveProject();
+  timeline.render();
+});
+$('#drawSnap').addEventListener('click', async () => {
+  if (!currentVideo() || !video.videoWidth) return;
+  try {
+    const url = drawer.snapshot();
+    const name = `${S.project.name} ${fmtTime(video.currentTime).replace(/[:.]/g, '-')}`;
+    const r = await api.savePng({ defaultName: name, dataUrl: url });
+    if (r) toast('Standbild gespeichert.');
+  } catch (e) { toast('Standbild nicht möglich: ' + esc(e.message)); }
+});
+$('#drawHide').addEventListener('click', (e) => {
+  S.drawVisible = !S.drawVisible;
+  e.currentTarget.classList.toggle('on', S.drawVisible);
+  lastShowKey = '';
+});
+
+// ------------------------------------------------------------------ Zeitleiste
+function lanes() {
+  const p = panel();
+  const seen = new Map();
+  const evs = (S.project?.events || []).filter((e) => e.videoId === S.videoId);
+  for (const b of p?.buttons || []) {
+    if (evs.some((e) => e.tagId === b.id && e.label === b.label)) seen.set(b.id + '|' + b.label, { key: b.id + '|' + b.label, label: b.label, color: b.color });
+  }
+  for (const e of evs) {
+    const k = e.tagId + '|' + e.label;
+    if (!seen.has(k)) seen.set(k, { key: k, label: e.label, color: e.color });
+  }
+  return [...seen.values()];
+}
+
+const timeline = new Timeline($('#timeline'), {
+  getDuration: duration,
+  getTime: () => video.currentTime || 0,
+  getLanes: lanes,
+  getEvents: () => (S.project?.events || []).filter((e) => e.videoId === S.videoId)
+    .map((e) => (e.open ? { ...e, end: Math.max(e.start + 0.1, video.currentTime) } : e)),
+  getMarks: () => annsFor(S.videoId).map((a) => a.t),
+  getSelectedId: () => S.selectedId,
+  onSeek: (t) => { pause(); seek(t); },
+  onSelectEvent: (id) => { selectEvent(id, true); }
+});
+ctx.timeline = timeline;
+
+// ------------------------------------------------------------------ Taggen
+function refreshPanelSelect() {
+  const sel = $('#panelSelect');
+  sel.innerHTML = '';
+  for (const p of S.panels) sel.appendChild(el('option', { value: p.id, text: p.name, selected: p.id === panel()?.id }));
+}
+$('#panelSelect').addEventListener('change', (e) => {
+  S.project.panelId = e.target.value;
+  S.running = {};
+  saveProject();
+  renderTagButtons();
+  renderDescriptors();
+  timeline.render();
+});
+$('#btnEditPanel').addEventListener('click', () => { setView('panels'); ctx.editPanel && ctx.editPanel(panel()?.id); });
+
+function renderTagButtons() {
+  const box = $('#tagButtons');
+  box.innerHTML = '';
+  const p = panel();
+  if (!p || !p.buttons.length) { box.appendChild(el('div', { class: 'empty', text: 'Dieses Panel hat noch keine Buttons.' })); return; }
+  for (const b of p.buttons) {
+    const btn = el('button', {
+      class: 'tag-btn' + (S.running[b.id] ? ' running' : ''),
+      style: { background: b.color, color: textOn(b.color) },
+      title: b.mode === 'dauer' ? 'Dauer: 1× drücken = Start, nochmal = Ende' : `Clip: ${b.lead}s davor bis ${b.lag}s danach`,
+      onclick: () => tag(b, btn)
+    }, [b.label, b.key ? el('span', { class: 'k', text: keyLabel(b.key) }) : null, b.mode === 'dauer' ? el('span', { class: 'm', text: '⏱' }) : null]);
+    btn.dataset.id = b.id;
+    box.appendChild(btn);
+  }
+}
+
+function flash(text, color) {
+  const f = el('div', { class: 'flash', text, style: { background: color, color: textOn(color) } });
+  stage.appendChild(f);
+  setTimeout(() => f.remove(), 1000);
+}
+
+function tag(b, btnEl) {
+  const v = currentVideo();
+  if (!v || S.missing || !duration()) { toast('Bitte zuerst ein Video laden.'); return; }
+  const t = video.currentTime;
+  const node = btnEl || $(`#tagButtons [data-id="${b.id}"]`);
+  if (node) { node.classList.add('hit'); setTimeout(() => node.classList.remove('hit'), 120); }
+  pushUndo();
+  if (b.mode === 'dauer') {
+    const runId = S.running[b.id];
+    const runEv = runId && evById(runId);
+    if (runEv) {
+      runEv.end = Math.max(runEv.start + 0.1, t);
+      delete runEv.open;
+      delete S.running[b.id];
+      flash(b.label + ' – Ende', b.color);
+      selectEvent(runEv.id);
+    } else {
+      const ev = { id: uid('e'), videoId: v.id, tagId: b.id, label: b.label, color: b.color, t, start: t, end: t, open: true, desc: [], note: '', fav: false };
+      S.project.events.push(ev);
+      S.running[b.id] = ev.id;
+      flash(b.label + ' – Start', b.color);
+      selectEvent(ev.id);
+    }
+  } else {
+    const ev = {
+      id: uid('e'), videoId: v.id, tagId: b.id, label: b.label, color: b.color, t,
+      start: Math.max(0, t - (+b.lead || 0)), end: Math.min(duration(), t + (+b.lag || 0)),
+      desc: [], note: '', fav: false
+    };
+    if (ev.end - ev.start < 0.2) ev.end = Math.min(duration(), ev.start + 0.5);
+    S.project.events.push(ev);
+    flash(b.label, b.color);
+    selectEvent(ev.id);
+  }
+  saveProject();
+  renderTagButtons();
+  renderClipList();
+  refreshFilters();
+}
+
+function renderDescriptors() {
+  const box = $('#descriptors');
+  box.innerHTML = '';
+  const p = panel();
+  const ev = evById(S.selectedId);
+  const groups = p?.groups || [];
+  $('#descHint').classList.toggle('hidden', !groups.length);
+  for (const g of groups) {
+    const row = el('div', { class: 'desc-group' }, [el('span', { class: 'gname', text: g.name })]);
+    for (const it of g.items) {
+      const on = ev && (ev.desc || []).some((d) => d.g === g.name && d.v === it.label);
+      row.appendChild(el('button', {
+        class: 'chip' + (on ? ' on' : '') + (ev ? '' : ' disabled'),
+        text: it.label + (it.key ? ` (${keyLabel(it.key)})` : ''),
+        onclick: () => toggleDesc(g.name, it.label)
+      }));
+    }
+    box.appendChild(row);
+  }
+}
+
+function toggleDesc(g, v) {
+  const ev = evById(S.selectedId);
+  if (!ev) { toast('Erst einen Clip taggen oder in der Liste auswählen.'); return; }
+  pushUndo();
+  ev.desc = ev.desc || [];
+  const i = ev.desc.findIndex((d) => d.g === g && d.v === v);
+  if (i >= 0) ev.desc.splice(i, 1); else ev.desc.push({ g, v });
+  saveProject();
+  renderDescriptors();
+  renderClipList();
+  refreshFilters();
+}
+
+// ------------------------------------------------------------------ Clips
+function selectEvent(id, seekTo = false) {
+  S.selectedId = id;
+  const ev = evById(id);
+  renderDescriptors();
+  renderClipList();
+  renderClipEdit();
+  if (ev && seekTo) {
+    const go = async () => {
+      if (ev.videoId !== S.videoId) await loadVideo(ev.videoId);
+      pause();
+      seek(ev.start);
+      timeline.ensureVisible(ev.start);
+      timeline.render();
+    };
+    go();
+  }
+  timeline.render();
+}
+
+async function playClip(id, queue = null) {
+  const ev = evById(id);
+  if (!ev) return;
+  S.playing = { queue: queue || [id], idx: queue ? queue.indexOf(id) : 0, busy: true };
+  if (ev.videoId !== S.videoId) {
+    const ok = await loadVideo(ev.videoId);
+    S.playing = { queue: queue || [id], idx: queue ? queue.indexOf(id) : 0, busy: true };
+    if (!ok) { S.playing = null; renderClipBadge(); return; }
+  }
+  S.selectedId = id;
+  seek(ev.start, true);
+  timeline.ensureVisible(ev.start);
+  renderDescriptors();
+  renderClipList();
+  renderClipEdit();
+  renderClipBadge();
+  S.playing.busy = false;
+  play();
+}
+
+function renderClipBadge() {
+  const b = $('#clipBadge');
+  const ev = S.playing && evById(S.playing.queue[S.playing.idx]);
+  if (!ev) { b.classList.add('hidden'); return; }
+  b.classList.remove('hidden');
+  b.style.borderLeftColor = ev.color;
+  const n = S.playing.queue.length;
+  b.textContent = (n > 1 ? `${S.playing.idx + 1}/${n} · ` : '') + ev.label + ((ev.desc || []).length ? ' · ' + ev.desc.map((d) => d.v).join(', ') : '');
+}
+
+function refreshFilters() {
+  const evs = S.project?.events || [];
+  const tags = [...new Set(evs.map((e) => e.label))].sort((a, b) => a.localeCompare(b, 'de'));
+  const descs = [...new Set(evs.flatMap((e) => (e.desc || []).map(descKey)))].sort((a, b) => a.localeCompare(b, 'de'));
+  const fill = (sel, first, items, val) => {
+    sel.innerHTML = '';
+    sel.appendChild(el('option', { value: '', text: first }));
+    for (const it of items) sel.appendChild(el('option', { value: it, text: it, selected: it === val }));
+    if (val && !items.includes(val)) { sel.value = ''; return ''; }
+    return val;
+  };
+  S.filter.tag = fill($('#filterTag'), 'Alle Tags', tags, S.filter.tag);
+  S.filter.desc = fill($('#filterDesc'), 'Alle Zusätze', descs, S.filter.desc);
+  $('#filterVideo').value = S.filter.video;
+  $('#filterFav').classList.toggle('on', S.filter.fav);
+}
+$('#filterTag').addEventListener('change', (e) => { S.filter.tag = e.target.value; renderClipList(); });
+$('#filterDesc').addEventListener('change', (e) => { S.filter.desc = e.target.value; renderClipList(); });
+$('#filterVideo').addEventListener('change', (e) => { S.filter.video = e.target.value; renderClipList(); });
+$('#filterFav').addEventListener('click', () => { S.filter.fav = !S.filter.fav; $('#filterFav').classList.toggle('on', S.filter.fav); renderClipList(); });
+
+function renderClipList() {
+  const list = $('#clipList');
+  const evs = filteredEvents();
+  $('#clipCount').textContent = `(${evs.length}${evs.length !== (S.project?.events.length || 0) ? ' von ' + S.project.events.length : ''})`;
+  list.innerHTML = '';
+  if (!evs.length) {
+    list.appendChild(el('div', { class: 'empty', html: S.project?.events.length ? 'Kein Clip passt zum Filter.' : 'Noch keine Clips.<br>Video abspielen und oben auf einen Tag-Button klicken.' }));
+    return;
+  }
+  const multiVid = (S.project.videos.length > 1);
+  const playingId = S.playing && S.playing.queue[S.playing.idx];
+  const frag = document.createDocumentFragment();
+  for (const e of evs) {
+    const vidIdx = S.project.videos.findIndex((v) => v.id === e.videoId) + 1;
+    const row = el('div', { class: 'clip-row' + (e.id === S.selectedId ? ' sel' : '') + (e.id === playingId ? ' playing' : '') }, [
+      el('div', { class: 'bar', style: { background: e.color } }),
+      el('div', {}, [
+        el('div', { class: 't1', text: e.label + (e.open ? ' (läuft …)' : '') }),
+        el('div', { class: 't2', text: `${multiVid ? 'Video ' + vidIdx + ' · ' : ''}${fmtTime(e.t, false)} · ${fmtDur(e.end - e.start)}${e.note ? ' · ✎ ' + e.note : ''}` }),
+        (e.desc || []).length ? el('div', { class: 'tags' }, e.desc.map((d) => el('span', { text: d.v, title: d.g }))) : null
+      ]),
+      el('div', { class: 'acts' }, [
+        el('button', { class: e.fav ? 'fav' : '', title: 'Favorit', text: e.fav ? '★' : '☆', onclick: (ev) => { ev.stopPropagation(); e.fav = !e.fav; saveProject(); renderClipList(); } }),
+        el('button', { title: 'Abspielen', text: '▶', onclick: (ev) => { ev.stopPropagation(); playClip(e.id); } })
+      ])
+    ]);
+    row.addEventListener('click', () => selectEvent(e.id, true));
+    row.addEventListener('dblclick', () => playClip(e.id));
+    frag.appendChild(row);
+  }
+  list.appendChild(frag);
+  const sel = list.querySelector('.clip-row.sel');
+  if (sel) sel.scrollIntoView({ block: 'nearest' });
+}
+
+function renderClipEdit() {
+  const ev = evById(S.selectedId);
+  $('#clipEdit').classList.toggle('hidden', !ev);
+  if (ev && document.activeElement !== $('#ceNote')) $('#ceNote').value = ev.note || '';
+}
+function setClipStart() {
+  const ev = evById(S.selectedId);
+  if (!ev || ev.videoId !== S.videoId) return;
+  pushUndo();
+  ev.start = Math.min(video.currentTime, ev.end - 0.1);
+  if (ev.t < ev.start) ev.t = ev.start;
+  saveProject(); renderClipList(); timeline.render();
+  toast('Start gesetzt: ' + fmtTime(ev.start), 1200);
+}
+function setClipEnd() {
+  const ev = evById(S.selectedId);
+  if (!ev || ev.videoId !== S.videoId) return;
+  pushUndo();
+  ev.end = Math.max(video.currentTime, ev.start + 0.1);
+  if (ev.open) { delete ev.open; for (const k in S.running) if (S.running[k] === ev.id) delete S.running[k]; renderTagButtons(); }
+  if (ev.t > ev.end) ev.t = ev.end;
+  saveProject(); renderClipList(); timeline.render();
+  toast('Ende gesetzt: ' + fmtTime(ev.end), 1200);
+}
+function deleteSelectedClip() {
+  const ev = evById(S.selectedId);
+  if (!ev) return;
+  pushUndo();
+  S.project.events = S.project.events.filter((x) => x !== ev);
+  for (const k in S.running) if (S.running[k] === ev.id) delete S.running[k];
+  S.selectedId = null;
+  saveProject();
+  refreshAnalyse();
+  toast('Clip gelöscht – Strg+Z macht es rückgängig.');
+}
+$('#ceStart').addEventListener('click', setClipStart);
+$('#ceEnd').addEventListener('click', setClipEnd);
+$('#cePlay').addEventListener('click', () => S.selectedId && playClip(S.selectedId));
+$('#ceDelete').addEventListener('click', deleteSelectedClip);
+$('#ceNote').addEventListener('input', (e) => {
+  const ev = evById(S.selectedId);
+  if (!ev) return;
+  ev.note = e.target.value;
+  saveProject();
+});
+$('#ceNote').addEventListener('change', renderClipList);
+
+$('#btnPlaylist').addEventListener('click', () => {
+  const evs = filteredEvents().filter((e) => !e.open);
+  if (!evs.length) { toast('Keine Clips zum Abspielen.'); return; }
+  const ids = evs.map((e) => e.id);
+  playClip(ids[0], ids);
+});
+
+// Export-Menü
+$('#btnExportMenu').addEventListener('click', (e) => { e.stopPropagation(); $('#exportMenu').classList.toggle('hidden'); });
+document.addEventListener('click', () => $('#exportMenu').classList.add('hidden'));
+$$('#exportMenu button').forEach((b) => b.addEventListener('click', () => doExport(b.dataset.exp)));
+
+async function doExport(kind) {
+  $('#exportMenu').classList.add('hidden');
+  const evs = filteredEvents().filter((e) => !e.open);
+  if (!evs.length) { toast('Keine Clips zum Exportieren (Filter prüfen).'); return; }
+  if (kind === 'csv') {
+    const r = await api.saveText({ defaultName: S.project.name + ' Clips', ext: 'csv', content: buildCsv(ctx, evs), bom: true });
+    if (r) toast('CSV gespeichert.');
+    return;
+  }
+  if (kind === 'pdf') {
+    const r = await api.savePdf({ defaultName: S.project.name + ' Bericht', html: buildReportHtml(ctx, evs, ''), landscape: false });
+    if (r) toast('PDF gespeichert.');
+    return;
+  }
+  const drawCount = evs.reduce((n, e) => n + annsFor(e.videoId).filter((a) => a.t >= e.start && a.t < e.end).length, 0);
+  const opts = await askExportOptions(evs.length, drawCount, kind);
+  if (!opts) return;
+  const clips = [];
+  for (const e of evs) {
+    const v = vidById(e.videoId);
+    if (!v || !(await api.exists(v.path))) { toast(`Video für „${esc(e.label)}“ fehlt – Export abgebrochen.`); return; }
+    const descList = (e.desc || []).map((d) => d.v);
+    const desc = descList.join(' ');
+    const dims = videoDims(v);
+    const title = opts.title ? { text: [e.label, ...descList].join(' · '), color: e.color } : null;
+    const drawings = opts.drawings
+      ? annsFor(e.videoId).filter((a) => a.t >= e.start && a.t < e.end).map((a) => ({ t: a.t, png: makeOverlay(dims, a.shapes, title) }))
+      : [];
+    clips.push({
+      path: v.path, hasAudio: !!v.hasAudio, start: e.start, end: e.end,
+      label: `${e.label}${desc ? ' ' + desc : ''} ${fmtTime(e.t, false).replace(/:/g, '-')}`,
+      titlePng: title ? makeOverlay(dims, null, title) : null,
+      drawings, hold: opts.hold
+    });
+  }
+  const total = clips.reduce((s, c) => s + (c.end - c.start) + c.drawings.length * c.hold, 0);
+  if (kind === 'video' && total > 1800 && !(await confirmBox(`Die Playlist ist ${fmtTime(total, false)} lang.`, 'Das Erstellen kann einige Minuten dauern. Fortfahren?', 'Erstellen'))) return;
+  try {
+    const out = await api.exportClips({ clips, mode: kind === 'folder' ? 'folder' : 'single', defaultName: S.project.name + ' Playlist' });
+    if (out) {
+      toast(`Fertig: ${clips.length} Clip(s) exportiert. <button class="btn small" id="revealBtn">Im Ordner zeigen</button>`, 6000);
+      const rb = $('#revealBtn');
+      if (rb) rb.addEventListener('click', () => api.reveal(out));
+    }
+  } catch (err) {
+    console.error(err);
+    toast('Export fehlgeschlagen: ' + esc(String(err.message || err).split('\n')[0]), 6000);
+  }
+}
+
+// ---------- Einblendungen für den Video-Export (1920×1080, transparent) ----------
+const OUT_W = 1920, OUT_H = 1080;
+
+function videoDims(v) {
+  // Angezeigte Größe (inkl. Drehung) – beim geladenen Video direkt vom Player
+  if (v.id === S.videoId && video.videoWidth) return { w: video.videoWidth, h: video.videoHeight };
+  return { w: v.width || 1920, h: v.height || 1080 };
+}
+
+function outRect(d) {
+  const s = Math.min(OUT_W / d.w, OUT_H / d.h);
+  const w = d.w * s, h = d.h * s;
+  return { x: (OUT_W - w) / 2, y: (OUT_H - h) / 2, w, h };
+}
+
+function drawTitle(g, r, title) {
+  const size = 40;
+  g.save();
+  g.font = `700 ${size}px "Segoe UI", system-ui, sans-serif`;
+  g.textBaseline = 'middle';
+  const tw = g.measureText(title.text).width;
+  const x = r.x + 28, y = r.y + 28, padX = 22, h = size + 26, bar = 12;
+  g.fillStyle = 'rgba(10,12,16,0.78)';
+  g.fillRect(x, y, bar + padX * 2 + tw, h);
+  g.fillStyle = title.color || '#ff7a1a';
+  g.fillRect(x, y, bar, h);
+  g.fillStyle = '#ffffff';
+  g.fillText(title.text, x + bar + padX, y + h / 2 + 1);
+  g.restore();
+}
+
+function makeOverlay(dims, shapes, title) {
+  const c = document.createElement('canvas');
+  c.width = OUT_W; c.height = OUT_H;
+  const g = c.getContext('2d');
+  const r = outRect(dims);
+  if (shapes && shapes.length) drawShapes(g, shapes, r);
+  if (title) drawTitle(g, r, title);
+  return c.toDataURL('image/png');
+}
+
+function askExportOptions(nClips, nDraw, kind) {
+  return new Promise((resolve) => {
+    const o = Object.assign({ drawings: true, hold: 3, title: false }, S.settings.exportOpts || {});
+    const cbDraw = el('input', { type: 'checkbox', checked: o.drawings });
+    const holdSel = el('select', {}, [2, 3, 4, 5, 8].map((s) => el('option', { value: s, text: s + ' Sekunden', selected: s === o.hold })));
+    const cbTitle = el('input', { type: 'checkbox', checked: o.title });
+    let done = false;
+    const finish = (val) => {
+      if (done) return; done = true; closeModal._onClose = null; closeModal();
+      if (val) { S.settings.exportOpts = val; saveSettings(); }
+      resolve(val);
+    };
+    openModal(el('div', {}, [
+      el('h2', { text: kind === 'folder' ? 'Clips einzeln exportieren' : 'Playlist als Video exportieren' }),
+      el('p', { class: 'muted', text: `${nClips} Clip(s) · ${nDraw} Zeichnung(en) in diesen Clips` }),
+      el('label', { class: 'chk', style: { color: 'var(--text)', margin: '10px 0' } }, [cbDraw, ' Zeichnungen ins Video einbauen']),
+      el('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', margin: '0 0 12px 24px' } }, [
+        el('span', { class: 'muted', text: 'Video hält an jeder Zeichnung an für' }), holdSel
+      ]),
+      el('label', { class: 'chk', style: { color: 'var(--text)', margin: '10px 0' } }, [cbTitle, ' Clip-Titel oben links einblenden (Tag + Zusätze)']),
+      el('p', { class: 'muted small', text: 'Das Video wird in 1920×1080 (Full HD) erstellt. Je nach Länge dauert das einige Minuten.' }),
+      el('div', { class: 'actions' }, [
+        el('button', { class: 'btn', text: 'Abbrechen', onclick: () => finish(null) }),
+        el('button', { class: 'btn primary', text: 'Exportieren', onclick: () => finish({ drawings: cbDraw.checked, hold: +holdSel.value, title: cbTitle.checked }) })
+      ])
+    ]));
+    cbDraw.addEventListener('change', () => { holdSel.disabled = !cbDraw.checked; });
+    holdSel.disabled = !cbDraw.checked;
+    closeModal._onClose = () => { if (!done) { done = true; resolve(null); } };
+  });
+}
+
+// Fortschrittsanzeige (Umwandeln / Export)
+api.onProgress((p) => {
+  const box = $('#progress');
+  if (p.done) { box.classList.add('hidden'); return; }
+  box.classList.remove('hidden');
+  box.querySelector('.progress-label').textContent = p.label || '';
+  box.querySelector('.progress-bar i').style.width = Math.round((p.value || 0) * 100) + '%';
+});
+
+// ------------------------------------------------------------------ Gesamtauffrischung
+function refreshAnalyse() {
+  refreshVideoSelect();
+  refreshPanelSelect();
+  renderTagButtons();
+  renderDescriptors();
+  refreshFilters();
+  renderClipList();
+  renderClipEdit();
+  renderClipBadge();
+  timeline.render();
+  lastShowKey = '';
+}
+ctx.refreshAnalyse = refreshAnalyse;
+ctx.refreshPanelSelect = refreshPanelSelect;
+ctx.onPanelsChanged = () => {
+  savePanels();
+  if (S.project && !S.panels.some((p) => p.id === S.project.panelId)) { S.project.panelId = S.panels[0]?.id; saveProject(); }
+  refreshPanelSelect();
+  renderTagButtons();
+  renderDescriptors();
+};
+
+// ------------------------------------------------------------------ Hauptschleife
+let lastT = 0;
+let lastLabel = '';
+function tick() {
+  const t = video.currentTime || 0;
+  const v = currentVideo();
+  if (v && !video.paused) {
+    // Bei Zeichnungen anhalten
+    if (S.holdDraw && t > lastT && t - lastT < 1.5) {
+      const a = annsFor(S.videoId).find((x) => x.t > lastT + 0.0005 && x.t <= t);
+      if (a) {
+        video.pause();
+        video.currentTime = a.t;
+        clearTimeout(S.holdTimer);
+        if (S.holdSecs > 0) {
+          S.holdTimer = setTimeout(() => {
+            if (video.paused && Math.abs(video.currentTime - a.t) < 0.05 && !drawer.drag) video.play().catch(() => {});
+          }, S.holdSecs * 1000);
+        }
+      }
+    }
+    // Clip-/Playlist-Ende
+    if (S.playing && !S.playing.busy) {
+      const ev = evById(S.playing.queue[S.playing.idx]);
+      if (!ev || ev.videoId !== S.videoId) { S.playing = null; renderClipBadge(); }
+      else if (ev.end > ev.start && video.currentTime >= ev.end - 0.03) {
+        if (S.loop) seek(ev.start, true);
+        else if (S.playing.idx < S.playing.queue.length - 1) {
+          S.playing.idx++;
+          S.playing.busy = true;
+          playClip(S.playing.queue[S.playing.idx], S.playing.queue);
+        } else {
+          video.pause();
+          S.playing = null;
+          renderClipBadge();
+          renderClipList();
+        }
+      }
+    }
+  }
+  lastT = video.currentTime || 0;
+
+  if (S.view === 'analyse') {
+    updateDrawingDisplay();
+    const label = `${fmtTime(video.currentTime || 0)} / ${fmtTime(duration())}  ·  Bild ${Math.round((video.currentTime || 0) * fps())}`;
+    if (label !== lastLabel) { $('#timeLabel').textContent = label; lastLabel = label; }
+    if (!video.paused) timeline.ensureVisible(video.currentTime);
+    timeline.render();
+  }
+  requestAnimationFrame(tick);
+}
+
+// ------------------------------------------------------------------ Ansichten
+function setView(name) {
+  S.view = name;
+  $$('#tabs button').forEach((b) => b.classList.toggle('active', b.dataset.view === name));
+  $$('.view').forEach((v) => v.classList.toggle('active', v.id === 'view-' + name));
+  if (name !== 'analyse') pause();
+  if (name === 'analyse') { refreshAnalyse(); drawer.resize(); }
+  ctx.onViewChange && ctx.onViewChange(name);
+}
+ctx.setView = setView;
+$$('#tabs button').forEach((b) => b.addEventListener('click', () => setView(b.dataset.view)));
+$('#btnProjects').addEventListener('click', showProjects);
+
+// ------------------------------------------------------------------ Tastatur
+function isTyping(e) {
+  const t = e.target;
+  return t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
+}
+
+window.addEventListener('keydown', (e) => {
+  if (modalOpen()) { if (e.key === 'Escape') closeModal(); return; }
+  if (isTyping(e)) { if (e.key === 'Escape') e.target.blur(); return; }
+  if (S.view === 'compare') { ctx.compareKey && ctx.compareKey(e); return; }
+  if (S.view !== 'analyse') return;
+
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); doUndo(); return; }
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+  // Tag-Buttons und Zusätze aus dem Panel haben Vorrang
+  const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  const p = panel();
+  if (k !== ' ' && p) {
+    const b = p.buttons.find((x) => x.key && x.key.toLowerCase() === k);
+    if (b) { e.preventDefault(); tag(b); return; }
+    for (const g of p.groups || []) {
+      const it = g.items.find((x) => x.key && x.key.toLowerCase() === k);
+      if (it) { e.preventDefault(); toggleDesc(g.name, it.label); return; }
+    }
+  }
+
+  switch (e.key) {
+    case ' ': e.preventDefault(); togglePlay(); break;
+    case 'ArrowLeft': e.preventDefault(); if (e.shiftKey) seek(video.currentTime - 5); else stepFrames(-1); break;
+    case 'ArrowRight': e.preventDefault(); if (e.shiftKey) seek(video.currentTime + 5); else stepFrames(1); break;
+    case 'ArrowUp': e.preventDefault(); navClip(-1); break;
+    case 'ArrowDown': e.preventDefault(); navClip(1); break;
+    case 'Home': seek(0); break;
+    case 'End': seek(duration()); break;
+    case '[': setSpeed(-1); break;
+    case ']': setSpeed(1); break;
+    case 'Enter': if (S.selectedId) playClip(S.selectedId); break;
+    case 'Delete':
+      if (drawer.tool === 'select' && drawer.deleteSelected()) break;
+      deleteSelectedClip();
+      break;
+    case 'Escape': setTool('none'); break;
+    default: {
+      const kl = e.key.toLowerCase();
+      if (kl === 'i') setClipStart();
+      else if (kl === 'o') setClipEnd();
+      else if (kl === 'm') toggleMute();
+      else if (kl === 'l') $('#btnLoop').click();
+    }
+  }
+});
+
+function navClip(dir) {
+  const evs = filteredEvents();
+  if (!evs.length) return;
+  let i = evs.findIndex((e) => e.id === S.selectedId);
+  i = i < 0 ? (dir > 0 ? 0 : evs.length - 1) : clamp(i + dir, 0, evs.length - 1);
+  selectEvent(evs[i].id, true);
+}
+
+// ------------------------------------------------------------------ Hilfe
+$('#btnHelp').addEventListener('click', async () => {
+  const info = await api.info();
+  const rows = [
+    ['Leertaste', 'Abspielen / Pause'], ['← / →', '1 Bild zurück / vor'], ['Umschalt + ← / →', '5 Sekunden zurück / vor'],
+    ['[ / ]', 'Langsamer / schneller'], ['↑ / ↓', 'Vorheriger / nächster Clip'], ['Enter', 'Markierten Clip abspielen'],
+    ['I / O', 'Clip-Start / -Ende auf aktuelle Position'], ['Entf', 'Markierten Clip (oder Form) löschen'], ['Strg + Z', 'Rückgängig'],
+    ['L', 'Schleife an/aus'], ['M', 'Ton an/aus'], ['Esc', 'Zeichenwerkzeug beenden'], ['F11', 'Programm im Vollbild'],
+    ['Doppelklick Video', 'Video im Vollbild'], ['Mausrad Zeitleiste', 'Zoomen (Umschalt = verschieben)'],
+    ['Panel-Tasten', 'Jeder Tag-Button kann eine eigene Taste haben (Tag-Panels → Bearbeiten). Panel-Tasten haben Vorrang.']
+  ];
+  openModal(el('div', {}, [
+    el('h2', { text: 'Reifenplatzer – Hilfe' }),
+    el('p', { class: 'muted', html: 'So geht’s: <b>Projekt</b> anlegen → <b>Video hinzufügen</b> → beim Abspielen auf die <b>Tag-Buttons</b> klicken. Jeder Klick erzeugt einen Clip (Zeit davor/danach je Button einstellbar). Danach Zusätze wie Spieler oder Bewertung anklicken. Zum Zeichnen das Video anhalten und links ein Werkzeug wählen. Zeichnungen werden an dieser Stelle gespeichert und beim Abspielen gezeigt.' }),
+    el('div', { class: 'help-grid' }, rows.flatMap(([k, d]) => [el('div', {}, [el('kbd', { text: k })]), el('div', { text: d })])),
+    el('p', { class: 'muted small', html: `Version ${esc(info.version)} · ffmpeg ${info.ffmpeg ? 'bereit' : '<b style="color:#ff8a80">fehlt</b>'} · Daten: ${esc(info.dataDir)}` }),
+    el('div', { class: 'actions' }, [
+      el('button', { class: 'btn', text: 'Datenordner öffnen', onclick: () => api.openDataDir() }),
+      el('button', { class: 'btn primary', text: 'Schließen', onclick: closeModal })
+    ])
+  ]), { wide: true });
+});
+
+// ------------------------------------------------------------------ Start
+async function start() {
+  S.settings = (await api.loadSettings()) || {};
+  S.holdDraw = S.settings.holdDraw !== false;
+  S.holdSecs = S.settings.holdSecs ?? 3;
+  $('#btnHoldDraw').classList.toggle('on', S.holdDraw);
+  $('#holdSelect').value = String(S.holdSecs);
+
+  let panels = await api.loadPanels();
+  if (!Array.isArray(panels) || !panels.length) { panels = defaultPanels(); await api.savePanels(panels); }
+  S.panels = panels;
+
+  initCompare(ctx);
+  initStats(ctx);
+  initPanelEditor(ctx);
+
+  const list = await api.listProjects();
+  let p = null;
+  if (S.settings.lastProject && list.some((x) => x.id === S.settings.lastProject)) p = await api.loadProject(S.settings.lastProject);
+  else if (list.length) p = await api.loadProject(list[0].id);
+  if (!p) p = newProjectObj('Mein erstes Projekt');
+  await openProject(p);
+  requestAnimationFrame(tick);
+}
+
+start().catch((e) => { console.error(e); toast('Startfehler: ' + esc(e.message), 10000); });
