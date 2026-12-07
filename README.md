@@ -1,0 +1,90 @@
+# Reifenplatzer
+
+Videoanalyse für Eishockey und Teamsport unter Windows: Videos taggen, auf dem Video zeichnen, Szenen vergleichen und als Video, CSV oder PDF exportieren.
+
+## Setup.exe direkt am PC bauen (ohne GitHub)
+
+1. **Node.js** (Version „LTS“) von https://nodejs.org installieren. Das ist einmalig nötig.
+2. Diesen Ordner entpacken, z. B. nach `C:\Reifenplatzer-Code`.
+3. **`Setup-bauen.bat`** doppelklicken. Beim ersten Mal werden etwa 300 MB geladen, das dauert ein paar Minuten.
+4. Danach öffnet sich der Ordner `dist` mit `Reifenplatzer-Setup-….exe`. Diese Datei kannst du auf beide PCs kopieren und installieren.
+
+Falls eine Meldung mit „symbolic link“ erscheint: `Setup-bauen.bat` mit Rechtsklick → **Als Administrator ausführen**.
+
+## Alternativ: Setup.exe über GitHub
+
+1. Auf GitHub ein **neues Repository** anlegen, z. B. `reifenplatzer` (privat geht auch).
+2. **Alle Dateien und Ordner** aus diesem ZIP hochladen (*Add file → Upload files*, Ordner einfach hineinziehen).
+   Wichtig ist auch der Ordner **`.github`** mit `workflows/build.yml`.
+   Falls er beim Hochladen fehlt (Windows zeigt Ordner mit Punkt manchmal nicht an): *Add file → Create new file*, als Namen
+   `.github/workflows/build.yml` eintippen und den Inhalt der Datei hineinkopieren.
+3. Oben auf **Actions** klicken. Der Lauf „Windows-Setup bauen“ startet von selbst (sonst links auswählen → *Run workflow*).
+4. Nach ca. 5–8 Minuten ist der Lauf grün. Lauf anklicken → unten bei **Artifacts** auf **Reifenplatzer-Setup** klicken.
+   Du bekommst eine ZIP-Datei, darin liegt `Reifenplatzer-Setup-1.0.0.exe`.
+5. Die Setup.exe auf beiden PCs ausführen.
+   Windows zeigt eventuell „Der Computer wurde durch Windows geschützt“, weil das Programm nicht signiert ist:
+   **Weitere Informationen → Trotzdem ausführen**.
+
+**Neue Version:** Dateien auf GitHub ersetzen, in `package.json` die `version` erhöhen (z. B. `1.0.1`). GitHub baut automatisch neu.
+Die Setup.exe einfach über die alte Version installieren. Projekte und Panels bleiben erhalten.
+
+## Bedienung in Kürze
+
+- **Projekt** (oben links): pro Spiel oder Training ein Projekt. Darin können mehrere Videos liegen.
+- **Video hinzufügen** oder die Videodatei ins Bild ziehen. iPhone-Videos (HEVC) werden meistens direkt abgespielt.
+  Falls nicht, auf **In MP4 umwandeln** klicken.
+- **Taggen:** Video abspielen und rechts auf einen Tag-Button klicken oder dessen Taste drücken.
+  Jeder Klick erzeugt einen Clip (Sekunden davor/danach sind pro Button einstellbar).
+  **Dauer-Buttons** (⏱): erster Klick = Start, zweiter Klick = Ende.
+- **Zusätze** (Spieler, Bewertung, Drittel) gehören immer zum markierten Clip.
+- **Zeichnen:** links ein Werkzeug wählen (Pfeil, Linie, Kreis, Spotlight-Kegel, Text …). Das Video hält dabei automatisch an.
+  Die Zeichnung wird an dieser Stelle gespeichert. Beim Abspielen hält das Video dort an (✋, Dauer einstellbar).
+  📷 speichert das Standbild mit Zeichnung als PNG.
+- **Clips:** Liste rechts, mit Filtern nach Tag, Zusatz, Video und Favorit. **Playlist** spielt die gefilterten Clips nacheinander ab.
+- **Export:** Playlist als ein MP4-Video, Clips einzeln in einen Ordner, Liste als CSV (Excel) oder Bericht als PDF.
+  Beim Video-Export lassen sich **Zeichnungen einbauen**: Das Video hält an jeder Zeichnung für die gewählte Zeit an (Standbild mit Zeichnung) und läuft dann weiter.
+  Optional wird der **Clip-Titel** (Tag + Zusätze) oben links eingeblendet.
+- **Vergleich:** zwei Videos oder Clips nebeneinander oder übereinander. Synchron oder einzeln steuern, bildgenau weiterschalten.
+  Bei jedem Video einen eigenen Startpunkt setzen.
+- **Statistik:** Anzahl pro Tag, Aufteilung nach Spieler, Bewertung usw., pro Video. Auch als PDF.
+- **Tag-Panels:** Buttons, Farben, Tasten, Zeiten und Zusatz-Gruppen frei einrichten.
+  Unter **+ mehrere …** lassen sich Rückennummern auf einmal eintragen.
+
+### Tastenkürzel
+
+| Taste | Funktion |
+|---|---|
+| Leertaste | Abspielen / Pause |
+| ← / → | 1 Bild zurück / vor |
+| Umschalt + ← / → | 5 Sekunden zurück / vor |
+| [ / ] | langsamer / schneller |
+| ↑ / ↓ | vorheriger / nächster Clip |
+| Enter | markierten Clip abspielen |
+| I / O | Clip-Start / -Ende auf aktuelle Stelle |
+| Entf | markierten Clip löschen |
+| Strg + Z | rückgängig |
+| L / M | Schleife / Ton |
+| F11 | Vollbild |
+
+Die Tasten der Tag-Buttons haben Vorrang vor diesen Kürzeln.
+
+## Zwei PCs
+
+Jeder PC speichert seine Projekte und Panels getrennt (unter `%APPDATA%\Reifenplatzer\daten`).
+So bringst du etwas auf den anderen PC:
+
+- **Panel:** Tag-Panels → **Export** → Datei auf den anderen PC kopieren → dort **Import**.
+- **Projekt:** Projekt-Menü → **Export** (`.reifen`-Datei) und die **Videos** mitkopieren → auf dem anderen PC **Projekt importieren**.
+  Liegen die Videos dort in einem anderen Ordner, fragt das Programm danach: **Video suchen …** anklicken und die Datei auswählen.
+
+## Für Entwickler
+
+```
+npm install
+npm start          # Programm starten
+npm run dist       # Setup.exe bauen (unter Windows)
+```
+
+Aufbau: `main.js` (Fenster, Dateien, ffmpeg, Video-Protokoll mit Range), `preload.js` (Brücke),
+`src/` (Oberfläche: `app.js`, `draw.js`, `timeline.js`, `compare.js`, `stats.js`, `panels.js`).
+Für Export und Umwandeln ist ffmpeg über `ffmpeg-static` eingebaut.
