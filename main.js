@@ -8,11 +8,34 @@ const os = require('os');
 const { spawn } = require('child_process');
 const { Readable } = require('stream');
 
-// Eigenes Protokoll für Videos: erlaubt Vorspulen (Range) und Standbilder als PNG
-protocol.registerSchemesAsPrivileged([{
-  scheme: 'rpmedia',
-  privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true, corsEnabled: true, bypassCSP: true }
-}]);
+// Eigene Protokolle:
+//  rpapp://   liefert die Oberfläche aus (nötig, damit die Programm-Module geladen werden dürfen)
+//  rpmedia:// liefert die Videos aus (Vorspulen per Range, Standbilder als PNG)
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'rpapp', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
+  { scheme: 'rpmedia', privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true, corsEnabled: true, bypassCSP: true } }
+]);
+
+const APP_ROOT = path.join(__dirname, 'src');
+const APP_MIME = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.png': 'image/png', '.svg': 'image/svg+xml', '.json': 'application/json; charset=utf-8', '.ico': 'image/x-icon'
+};
+
+function registerAppProtocol() {
+  protocol.handle('rpapp', async (request) => {
+    try {
+      let rel = decodeURIComponent(new URL(request.url).pathname || '/');
+      if (rel === '/' || rel === '') rel = '/index.html';
+      const file = path.normalize(path.join(APP_ROOT, rel));
+      if (!file.startsWith(APP_ROOT)) return new Response('verboten', { status: 403 });
+      const data = await fs.promises.readFile(file);
+      return new Response(data, { status: 200, headers: { 'Content-Type': APP_MIME[path.extname(file).toLowerCase()] || 'application/octet-stream' } });
+    } catch (err) {
+      return new Response('nicht gefunden', { status: 404 });
+    }
+  });
+}
 
 const MIME = {
   mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/mp4', '3gp': 'video/mp4',
@@ -158,7 +181,7 @@ function createWindow() {
     }
   });
   Menu.setApplicationMenu(null);
-  win.loadFile(path.join(__dirname, 'src', 'index.html'));
+  win.loadURL('rpapp://app/index.html');
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:/.test(url)) shell.openExternal(url);
     return { action: 'deny' };
@@ -176,6 +199,7 @@ if (!app.requestSingleInstanceLock()) {
     if (win) { if (win.isMinimized()) win.restore(); win.focus(); }
   });
   app.whenReady().then(() => {
+    registerAppProtocol();
     registerMediaProtocol();
     createWindow();
   });
