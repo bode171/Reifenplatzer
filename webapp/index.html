@@ -2145,18 +2145,7 @@ $("r-cancel").addEventListener("click",function(){if(recJob)recJob.cancel=true})
 $("r-no").addEventListener("click",function(){pendingClip=null;closeRec()});
 $("r-ok").addEventListener("click",function(){
   var pc=pendingClip;if(!pc)return;
-  var f=null;try{f=new File([pc.blob],pc.name,{type:pc.type})}catch(x){}
-  function download(){
-    var a=document.createElement("a");a.href=URL.createObjectURL(pc.blob);a.download=pc.name;
-    document.body.appendChild(a);a.click();
-    setTimeout(function(){URL.revokeObjectURL(a.href);a.remove()},1500);
-    pendingClip=null;closeRec();
-  }
-  if(f&&navigator.canShare&&navigator.canShare({files:[f]})){
-    navigator.share({files:[f]}).then(function(){pendingClip=null;closeRec()},function(err){
-      if(!err||err.name!=="AbortError")download();
-    });
-  }else download();
+  offerFile(pc.name,pc.blob,function(ok){if(ok){pendingClip=null;closeRec()}});
 });
 
 /* ---------- Auswertung ---------- */
@@ -2219,18 +2208,40 @@ function csvText(vd){
   });
   return o;
 }
-function saveFile(name,text,type){
-  var blob=new Blob([text],{type:type}),f=null;
-  try{f=new File([blob],name,{type:type})}catch(e){}
-  if(f&&navigator.canShare&&navigator.canShare({files:[f]})){
-    navigator.share({files:[f]}).catch(function(){});return;
+function saveFile(name,text,type){offerFile(name,new Blob([text],{type:type}))}
+/* Datei an den Nutzer geben: in Claude über die Download-Funktion, sonst Teilen bzw. Download */
+var DL=null;
+(function getDL(n){
+  try{if(window.claude&&window.claude.use){window.claude.use("downloads").then(function(d){DL=d},function(){});return}}catch(e){}
+  if(n<20)setTimeout(function(){getDL(n+1)},250);
+})(0);
+function offerFile(name,blob,done){
+  function fallback(){
+    var f=null;try{f=new File([blob],name,{type:blob.type})}catch(e){}
+    if(f&&navigator.canShare&&navigator.canShare({files:[f]})){
+      navigator.share({files:[f]}).then(function(){if(done)done(true)},function(err){
+        if(err&&err.name==="AbortError"){if(done)done(false)}else anchor();
+      });return;
+    }
+    anchor();
   }
-  var a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;
-  document.body.appendChild(a);a.click();
-  setTimeout(function(){URL.revokeObjectURL(a.href);a.remove()},1000);
+  function anchor(){
+    var a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;
+    document.body.appendChild(a);a.click();
+    setTimeout(function(){URL.revokeObjectURL(a.href);a.remove()},1500);
+    if(done)done(true);
+  }
+  if(!DL){fallback();return}
+  DL.save({filename:name,data:blob}).then(function(){note("Gespeichert: "+name);say("Gespeichert: "+name);if(done)done(true)},function(err){
+    var c=err&&err.code;
+    if(c==="declined"){if(done)done(false);return}
+    if(c==="rate_limited"){note("Bitte kurz warten und nochmal tippen");if(done)done(false);return}
+    if(c==="host_unavailable"){note("Speichern geht in dieser App nicht – TAGGO im Browser öffnen");say("Speichern geht hier nicht – TAGGO im Browser (Safari/Chrome) öffnen.");if(done)done(false);return}
+    fallback();
+  });
 }
 function safe(n){return String(n).replace(/\.[^.]+$/,"").replace(/[^\w\-äöüÄÖÜß]+/g,"_").slice(0,40)||"tags"}
-function today(){return new Date().toISOString().slice(0,10)}
+function today(){var d=new Date(),z=function(n){return("0"+n).slice(-2)};return d.getFullYear()+"-"+z(d.getMonth()+1)+"-"+z(d.getDate())}
 
 $("share").addEventListener("click",function(){
   var vd=statVid();if(!vd||!vd.events.length){say("Noch nichts zum Senden.");return}
@@ -2241,9 +2252,13 @@ $("d-ok").addEventListener("click",function(){
   var vd=statVid(),t=$("ttl").value.trim();$("dlg").classList.remove("on");
   if(!vd)return;
   var text=(t?t+"\n\n":"")+csvText(vd);
-  if(navigator.share){navigator.share({text:text}).catch(function(){})}
-  else if(navigator.clipboard){navigator.clipboard.writeText(text).then(function(){say("In die Zwischenablage kopiert.")},function(){say("Kopieren nicht möglich.")})}
-  else say("Senden wird hier nicht unterstützt.");
+  function copy(){
+    if(navigator.clipboard){navigator.clipboard.writeText(text).then(function(){say("In die Zwischenablage kopiert – z. B. in WhatsApp oder Mail einfügen.")},function(){say("Kopieren nicht möglich.")})}
+    else say("Senden wird hier nicht unterstützt.");
+  }
+  if(DL){copy();return}
+  if(navigator.share){navigator.share({text:text}).catch(function(err){if(!err||err.name!=="AbortError")copy()})}
+  else copy();
 });
 $("csv").addEventListener("click",function(){
   var vd=statVid();if(!vd||!vd.events.length){say("Noch nichts zum Speichern.");return}
@@ -2251,7 +2266,7 @@ $("csv").addEventListener("click",function(){
 });
 $("bk").addEventListener("click",function(){
   if(!Object.keys(S.videos).length){say("Noch keine Daten zum Sichern.");return}
-  saveFile("hockey-tags-backup-"+today()+".json",JSON.stringify({app:"eh-tagging",v:2,cats:S.cats,videos:S.videos}),"application/json");
+  saveFile("taggo-backup-"+today()+".json",JSON.stringify({app:"eh-tagging",v:2,cats:S.cats,videos:S.videos}),"application/json");
 });
 $("bl").addEventListener("click",function(){$("imp").click()});
 function okEv(e){return e&&typeof e.c==="string"&&typeof e.t==="number"}
