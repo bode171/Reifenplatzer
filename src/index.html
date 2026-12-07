@@ -21,6 +21,7 @@
     </button>
     <nav class="tabs" id="tabs">
       <button data-view="analyse" class="active">Analyse</button>
+      <button data-view="present">Präsentation</button>
       <button data-view="compare">Vergleich</button>
       <button data-view="stats">Statistik</button>
       <button data-view="panels">Tag-Panels</button>
@@ -48,14 +49,14 @@
         <div class="stage-wrap">
           <div class="draw-tools" id="drawTools">
             <button data-tool="none" class="active" title="Video (Klick = Play/Pause)">▶︎</button>
-            <button data-tool="select" title="Auswählen &amp; verschieben (Entf = löschen)">⬚</button>
+            <button data-tool="select" title="Auswählen &amp; verschieben (Entf = löschen, Doppelklick auf Text = bearbeiten)">⬚</button>
             <button data-tool="arrow" title="Pfeil (Umschalt = gerade)">➚</button>
             <button data-tool="line" title="Linie">╱</button>
             <button data-tool="free" title="Freihand">✎</button>
             <button data-tool="ellipse" title="Kreis / Ellipse">◯</button>
             <button data-tool="rect" title="Rechteck">▭</button>
             <button data-tool="spot" title="Spotlight-Kegel auf Spieler">✦</button>
-            <button data-tool="text" title="Text">T</button>
+            <button data-tool="text" title="Textfeld (Klick ins Video = neu, Klick auf ein Textfeld = bearbeiten)">T</button>
             <div class="sep"></div>
             <div class="swatches" id="swatches"></div>
             <select id="drawWidth" title="Strichstärke">
@@ -162,6 +163,47 @@
           <input id="ceNote" type="text" placeholder="Notiz zum Clip …">
         </div>
       </aside>
+    </section>
+
+    <!-- ================= PRÄSENTATION ================= -->
+    <section class="view" id="view-present">
+      <aside class="pres-side" id="presSide">
+        <div class="pres-side-head">
+          <div class="pres-title" id="presTitle">–</div>
+          <div class="pres-side-tools">
+            <select id="presGroup" title="Sortierung der Liste">
+              <option value="tag">Nach Tags</option>
+              <option value="time">Nach Zeit</option>
+            </select>
+            <select id="presDesc" title="Nur Clips mit diesem Zusatz"><option value="">Alle Zusätze</option></select>
+            <button id="presFav" class="btn small ghost toggle" title="Nur Favoriten">★</button>
+          </div>
+          <button id="presPlayAll" class="btn primary pres-playall">▶︎ Alle abspielen</button>
+        </div>
+        <div class="pres-list" id="presList"></div>
+      </aside>
+      <div class="pres-main">
+        <div class="pres-stage" id="presStage"></div>
+        <div class="pres-controls">
+          <button id="presSideToggle" class="ctl" title="Liste ein-/ausblenden (B)">☰</button>
+          <button id="presPrev" class="ctl" title="Vorheriger Clip (↑)">⏮</button>
+          <button id="presBack" class="ctl" title="1 Bild zurück (←)">◀︎|</button>
+          <button id="presPlay" class="ctl play" title="Abspielen / Pause (Leertaste)">▶︎</button>
+          <button id="presFwd" class="ctl" title="1 Bild vor (→)">|▶︎</button>
+          <button id="presNext" class="ctl" title="Nächster Clip (↓)">⏭</button>
+          <span class="time" id="presTime">00:00.00</span>
+          <label class="speed">Tempo
+            <select id="presSpeed">
+              <option value="0.25">0,25×</option><option value="0.5">0,5×</option><option value="0.75">0,75×</option>
+              <option value="1" selected>1×</option><option value="1.5">1,5×</option><option value="2">2×</option>
+            </select>
+          </label>
+          <button id="presLoop" class="ctl toggle" title="Clip in Schleife (L)">🔁</button>
+          <button id="presHold" class="ctl toggle on" title="Bei Zeichnungen anhalten">✋</button>
+          <span class="spacer"></span>
+          <button id="presFull" class="btn small" title="Präsentation im Vollbild (F) – Esc beendet">⛶ Vollbild</button>
+        </div>
+      </div>
     </section>
 
     <!-- ================= VERGLEICH ================= -->

@@ -6,6 +6,7 @@ import { Timeline } from './timeline.js';
 import { initCompare } from './compare.js';
 import { initStats, buildCsv, buildReportHtml } from './stats.js';
 import { initPanelEditor } from './panels.js';
+import { initPresent } from './present.js';
 
 const api = window.rp;
 const video = $('#video');
@@ -416,7 +417,7 @@ function setSpeed(dir) {
   toast('Tempo ' + sel.options[i].text, 900);
 }
 
-Object.assign(ctx, { seek, play, pause });
+Object.assign(ctx, { seek, play, pause, togglePlay, stepFrames, playClip });
 
 video.addEventListener('play', () => { $('#btnPlay').textContent = '❚❚'; });
 video.addEventListener('pause', () => { $('#btnPlay').textContent = '▶︎'; });
@@ -442,6 +443,7 @@ $('#btnMute').addEventListener('click', toggleMute);
 function toggleMute() { video.muted = !video.muted; $('#btnMute').textContent = video.muted ? '🔇' : '🔊'; }
 $('#btnFull').addEventListener('click', toggleFull);
 function toggleFull() {
+  if (S.view === 'present' && ctx.presentFull) { ctx.presentFull(); return; }
   if (document.fullscreenElement) document.exitFullscreen();
   else $('.stage-wrap').requestFullscreen().catch(() => {});
 }
@@ -486,8 +488,51 @@ const drawer = new Drawer({
     saveProject();
     timeline.render();
   },
-  requestText: () => askText('Text auf dem Video', '', 'z. B. Lücke!')
+  requestText: (init) => askTextBox(init)
 });
+
+// Eingabefenster für Textfelder im Video (neu oder bearbeiten)
+const TEXT_SIZES = [['Klein', 24], ['Mittel', 34], ['Groß', 48], ['Sehr groß', 66]];
+const TEXT_STYLES = [['dark', 'Dunkler Kasten'], ['light', 'Heller Kasten'], ['color', 'Farbiger Kasten'], ['none', 'Nur Schrift']];
+function askTextBox(init) {
+  const o = Object.assign({ text: '', size: 34, style: 'dark' }, init || {});
+  return new Promise((resolve) => {
+    const ta = el('textarea', { rows: 3, placeholder: 'z. B. Lücke zwischen den Verteidigern!' });
+    ta.value = o.text || '';
+    ta.style.width = '100%';
+    ta.style.resize = 'vertical';
+    const sizeSel = el('select', {}, TEXT_SIZES.map(([n, v]) => el('option', { value: v, text: n, selected: v === +o.size })));
+    if (!TEXT_SIZES.some(([, v]) => v === +o.size)) sizeSel.appendChild(el('option', { value: o.size, text: 'Bisherige Größe', selected: true }));
+    let style = o.style;
+    const styleBtns = TEXT_STYLES.map(([v, n]) => {
+      const b = el('button', { class: 'btn small' + (v === style ? ' primary' : ''), text: n, onclick: () => {
+        style = v; styleBtns.forEach((x) => x.classList.toggle('primary', x === b));
+      } });
+      return b;
+    });
+    let done = false;
+    const finish = (v) => { if (done) return; done = true; closeModal._onClose = null; closeModal(); resolve(v); };
+    const ok = () => finish(ta.value.trim() ? { text: ta.value.replace(/\s+$/, ''), size: +sizeSel.value, style } : (o.edit ? { delete: true } : null));
+    ta.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); ok(); }
+      if (e.key === 'Escape') finish(null);
+    });
+    openModal(el('div', {}, [
+      el('h2', { text: o.edit ? 'Textfeld bearbeiten' : 'Textfeld ins Video einfügen' }),
+      ta,
+      el('p', { class: 'muted small', text: 'Enter = fertig · Umschalt + Enter = neue Zeile · Farbe = links gewählte Zeichenfarbe' }),
+      el('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', margin: '8px 0' } }, [el('span', { class: 'muted', text: 'Größe' }), sizeSel]),
+      el('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '6px', margin: '8px 0' } }, styleBtns),
+      el('div', { class: 'actions' }, [
+        o.edit ? el('button', { class: 'btn danger', text: 'Textfeld löschen', onclick: () => finish({ delete: true }) }) : null,
+        el('button', { class: 'btn', text: 'Abbrechen', onclick: () => finish(null) }),
+        el('button', { class: 'btn primary', text: 'OK', onclick: ok })
+      ])
+    ]));
+    setTimeout(() => { ta.focus(); ta.select(); }, 30);
+    closeModal._onClose = () => { if (!done) { done = true; resolve(null); } };
+  });
+}
 ctx.drawer = drawer;
 
 function updateDrawingDisplay() {
@@ -1048,6 +1093,7 @@ function tick() {
   }
   lastT = video.currentTime || 0;
 
+  if (S.view === 'present') updateDrawingDisplay();
   if (S.view === 'analyse') {
     updateDrawingDisplay();
     const label = `${fmtTime(video.currentTime || 0)} / ${fmtTime(duration())}  ·  Bild ${Math.round((video.currentTime || 0) * fps())}`;
@@ -1060,10 +1106,15 @@ function tick() {
 
 // ------------------------------------------------------------------ Ansichten
 function setView(name) {
+  // Präsentation und Analyse teilen sich denselben Videoplayer: Bühne umhängen
+  if (name === 'present' && stage.parentElement !== $('#presStage')) { setTool('none'); $('#presStage').appendChild(stage); }
+  if (name !== 'present' && stage.parentElement === $('#presStage')) $('.stage-wrap').appendChild(stage);
+  if (S.view === 'present' && name !== 'present') { S.playing = null; renderClipBadge(); }
   S.view = name;
   $$('#tabs button').forEach((b) => b.classList.toggle('active', b.dataset.view === name));
   $$('.view').forEach((v) => v.classList.toggle('active', v.id === 'view-' + name));
-  if (name !== 'analyse') pause();
+  if (name !== 'analyse' && name !== 'present') pause();
+  lastShowKey = '';
   if (name === 'analyse') { refreshAnalyse(); drawer.resize(); }
   ctx.onViewChange && ctx.onViewChange(name);
 }
@@ -1081,6 +1132,7 @@ window.addEventListener('keydown', (e) => {
   if (modalOpen()) { if (e.key === 'Escape') closeModal(); return; }
   if (isTyping(e)) { if (e.key === 'Escape') e.target.blur(); return; }
   if (S.view === 'compare') { ctx.compareKey && ctx.compareKey(e); return; }
+  if (S.view === 'present') { ctx.presentKey && ctx.presentKey(e); return; }
   if (S.view !== 'analyse') return;
 
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); doUndo(); return; }
@@ -1141,6 +1193,8 @@ $('#btnHelp').addEventListener('click', async () => {
     ['I / O', 'Clip-Start / -Ende auf aktuelle Position'], ['Entf', 'Markierten Clip (oder Form) löschen'], ['Strg + Z', 'Rückgängig'],
     ['L', 'Schleife an/aus'], ['M', 'Ton an/aus'], ['Esc', 'Zeichenwerkzeug beenden'], ['F11', 'Programm im Vollbild'],
     ['Doppelklick Video', 'Video im Vollbild'], ['Mausrad Zeitleiste', 'Zoomen (Umschalt = verschieben)'],
+    ['Präsentation', 'Links die Clip-Liste nach Tags, rechts das Video. ↑/↓ = Clip wechseln, F = Vollbild, B = Liste ein/aus'],
+    ['Textfeld', 'Werkzeug T: ins Video klicken = neues Textfeld, auf ein Textfeld klicken = bearbeiten'],
     ['Panel-Tasten', 'Jeder Tag-Button kann eine eigene Taste haben (Tag-Panels → Bearbeiten). Panel-Tasten haben Vorrang.']
   ];
   openModal(el('div', {}, [
@@ -1170,6 +1224,7 @@ async function start() {
   initCompare(ctx);
   initStats(ctx);
   initPanelEditor(ctx);
+  initPresent(ctx);
 
   const list = await api.listProjects();
   let p = null;

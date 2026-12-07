@@ -44,6 +44,10 @@ Die Setup.exe einfach über die alte Version installieren. Projekte und Panels b
 - **Export:** Playlist als ein MP4-Video, Clips einzeln in einen Ordner, Liste als CSV (Excel) oder Bericht als PDF.
   Beim Video-Export lassen sich **Zeichnungen einbauen**: Das Video hält an jeder Zeichnung für die gewählte Zeit an (Standbild mit Zeichnung) und läuft dann weiter.
   Optional wird der **Clip-Titel** (Tag + Zusätze) oben links eingeblendet.
+- **Textfelder:** Werkzeug **T** wählen und ins Video klicken. Text eingeben (Umschalt + Enter = neue Zeile), Größe und Stil wählen (dunkler, heller oder farbiger Kasten, nur Schrift).
+  Auf ein vorhandenes Textfeld klicken (oder mit ⬚ doppelklicken) = bearbeiten oder löschen.
+- **Präsentation:** erst in der Analyse taggen und zeichnen, dann im Reiter **Präsentation** zeigen. Links stehen alle Clips gut lesbar nach Tags geordnet, rechts läuft das Video so groß wie möglich.
+  Klick auf einen Clip = abspielen, ▶︎ neben einem Tag = alle Clips dieses Tags, ↑/↓ = Clip wechseln, **F** = Vollbild, **B** = Liste ein/aus.
 - **Vergleich:** zwei Videos oder Clips nebeneinander oder übereinander. Synchron oder einzeln steuern, bildgenau weiterschalten.
   Bei jedem Video einen eigenen Startpunkt setzen.
 - **Statistik:** Anzahl pro Tag, Aufteilung nach Spieler, Bewertung usw., pro Video. Auch als PDF.

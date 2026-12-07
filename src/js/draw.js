@@ -16,6 +16,12 @@ function hexToRgba(hex, a) {
   return `rgba(${parseInt(f.slice(0, 2), 16)},${parseInt(f.slice(2, 4), 16)},${parseInt(f.slice(4, 6), 16)},${a})`;
 }
 
+function textOnColor(hex) {
+  const h = String(hex || '#ffffff').replace('#', '').padEnd(6, '0');
+  const r = parseInt(h.slice(0, 2), 16), g = parseInt(h.slice(2, 4), 16), b = parseInt(h.slice(4, 6), 16);
+  return (r * 299 + g * 587 + b * 114) / 1000 > 150 ? '#111418' : '#ffffff';
+}
+
 // Zeichnet eine Liste von Formen in einen Kontext. rect = Videobild-Bereich in Pixeln.
 export function drawShapes(ctx, shapes, rect, selectedIndex = -1) {
   const X = (p) => rect.x + p.x * rect.w;
@@ -69,16 +75,44 @@ export function drawShapes(ctx, shapes, rect, selectedIndex = -1) {
         break;
       }
       case 'text': {
+        // Textfeld: mehrzeilig, Stil dark (dunkler Kasten), light (heller Kasten), color (farbiger Kasten), none (nur Schrift)
         const size = Math.max(10, (s.size || 34) * k);
+        const style = s.style || 'dark';
         ctx.font = `700 ${size}px "Segoe UI", system-ui, sans-serif`;
         ctx.textBaseline = 'top';
-        const m = ctx.measureText(s.text || '');
-        const pad = size * 0.28;
+        const lines = String(s.text || '').split('\n');
+        const lineH = size * 1.22;
+        const tw = Math.max(...lines.map((l) => ctx.measureText(l).width), size * 0.5);
+        const th = lineH * (lines.length - 1) + size;
+        const pad = size * 0.32;
+        const bar = style === 'none' ? 0 : Math.max(3, size * 0.14);
+        const bx = X(a) - pad - bar, by = Y(a) - pad;
+        const bw = tw + pad * 2 + bar, bh = th + pad * 1.9;
         ctx.shadowBlur = 0;
-        ctx.fillStyle = 'rgba(0,0,0,0.62)';
-        ctx.fillRect(X(a) - pad, Y(a) - pad, m.width + pad * 2, size + pad * 1.6);
-        ctx.fillStyle = s.color;
-        ctx.fillText(s.text || '', X(a), Y(a));
+        let textColor = s.color;
+        if (style === 'dark') {
+          ctx.fillStyle = 'rgba(8,10,14,0.78)'; ctx.fillRect(bx, by, bw, bh);
+          ctx.fillStyle = s.color; ctx.fillRect(bx, by, bar, bh);
+          textColor = '#ffffff';
+        } else if (style === 'light') {
+          ctx.fillStyle = 'rgba(255,255,255,0.92)'; ctx.fillRect(bx, by, bw, bh);
+          ctx.fillStyle = s.color; ctx.fillRect(bx, by, bar, bh);
+          textColor = '#111418';
+        } else if (style === 'color') {
+          ctx.fillStyle = hexToRgba(s.color, 0.92); ctx.fillRect(bx, by, bw, bh);
+          textColor = textOnColor(s.color);
+        } else {
+          ctx.lineWidth = Math.max(2, size * 0.12);
+          ctx.strokeStyle = 'rgba(0,0,0,0.85)';
+          lines.forEach((l, j) => ctx.strokeText(l, X(a), Y(a) + j * lineH));
+        }
+        ctx.fillStyle = textColor;
+        lines.forEach((l, j) => ctx.fillText(l, X(a), Y(a) + j * lineH));
+        // Umriss merken (für Auswählen/Verschieben), wird nicht gespeichert
+        Object.defineProperty(s, '_box', {
+          value: { x1: (bx - rect.x) / rect.w, y1: (by - rect.y) / rect.h, x2: (bx + bw - rect.x) / rect.w, y2: (by + bh - rect.y) / rect.h },
+          enumerable: false, configurable: true, writable: true
+        });
         break;
       }
       case 'spot': {
@@ -124,7 +158,13 @@ export function drawShapes(ctx, shapes, rect, selectedIndex = -1) {
 function shapeBox(s) {
   let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
   for (const p of s.pts) { x1 = Math.min(x1, p.x); y1 = Math.min(y1, p.y); x2 = Math.max(x2, p.x); y2 = Math.max(y2, p.y); }
-  if (s.type === 'text') { x2 = x1 + Math.max(0.05, (s.text || '').length * 0.018 * (s.size || 34) / 34); y2 = y1 + 0.06 * (s.size || 34) / 34; }
+  if (s.type === 'text') {
+    if (s._box) return { ...s._box };
+    const lines = String(s.text || '').split('\n');
+    const f = (s.size || 34) / 34;
+    x2 = x1 + Math.max(0.05, Math.max(...lines.map((l) => l.length)) * 0.018 * f);
+    y2 = y1 + 0.06 * f * lines.length;
+  }
   if (s.type === 'spot') { y1 = 0; }
   return { x1, y1, x2, y2 };
 }
@@ -223,9 +263,13 @@ export class Drawer {
       this.onBegin();
       if (!this.visible) { this.visible = true; }
       if (this.tool === 'text') {
-        const text = this.requestText ? await this.requestText() : null;
-        if (text) {
-          this.shapes.push({ type: 'text', pts: [p], color: this.color, size: 18 + this.width * 3.2, text });
+        // Klick auf ein vorhandenes Textfeld = bearbeiten, sonst neues Textfeld
+        const hit = this._hit(p);
+        if (hit >= 0 && this.shapes[hit].type === 'text') { await this.editText(hit); return; }
+        const r = this.requestText ? await this.requestText(this.lastText || null) : null;
+        if (r && r.text) {
+          this.lastText = { size: r.size, style: r.style };
+          this.shapes.push({ type: 'text', pts: [p], color: this.color, size: r.size, style: r.style, text: r.text });
           this.render();
           this.onChange();
         }
@@ -274,6 +318,24 @@ export class Drawer {
     };
     cv.addEventListener('pointerup', end);
     cv.addEventListener('pointercancel', end);
+    // Doppelklick auf ein Textfeld (Auswahl-Werkzeug) = Text bearbeiten
+    cv.addEventListener('dblclick', async (e) => {
+      if (this.tool !== 'select') return;
+      const i = this._hit(this._pt(e));
+      if (i >= 0 && this.shapes[i].type === 'text') { this.onBegin(); await this.editText(i); }
+    });
+  }
+
+  async editText(i) {
+    const s = this.shapes[i];
+    if (!s || !this.requestText) return;
+    const r = await this.requestText({ text: s.text, size: s.size || 34, style: s.style || 'dark', edit: true });
+    if (!r) return;
+    if (r.delete || !r.text) this.shapes.splice(i, 1);
+    else Object.assign(s, { text: r.text, size: r.size, style: r.style });
+    this.selected = -1;
+    this.render();
+    this.onChange();
   }
 
   undo() {
