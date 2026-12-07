@@ -94,7 +94,7 @@ export function buildReportHtml(ctx, evs, subtitle) {
     td.z{color:#b7bec9} .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}
     tr{page-break-inside:avoid}
   </style></head><body>
-    <div class="head"><div><h1>${esc(p.name)}</h1><div class="sub">${esc(subtitle || '')} Bericht vom ${esc(todayStr())}</div></div><div class="brand">Reifenplatzer</div></div>
+    <div class="head"><div><h1>${esc(p.name)}</h1><div class="sub">${esc(subtitle || '')} Bericht vom ${esc(todayStr())}</div></div><div class="brand">TAGGO</div></div>
     <div class="kpis"><div class="kpi"><b>${evs.length}</b><span>Clips</span></div><div class="kpi"><b>${rows.length}</b><span>verschiedene Tags</span></div>
     <div class="kpi"><b>${esc(fmtDur(total))}</b><span>Clip-Dauer gesamt</span></div><div class="kpi"><b>${evs.filter((e) => e.fav).length}</b><span>Favoriten</span></div></div>
     <h2>Tags</h2><table><tr><th>Tag</th><th></th><th class="n">Anzahl</th><th class="n">Dauer</th></tr>${bars}</table>

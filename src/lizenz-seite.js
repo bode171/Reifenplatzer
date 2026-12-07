@@ -1,4 +1,4 @@
-// Reifenplatzer – Seite zum Eingeben des Lizenz-Keys
+// TAGGO – Seite zum Eingeben des Lizenz-Keys
 (async () => {
   const api = window.rp;
   const $ = (s) => document.querySelector(s);
@@ -23,7 +23,7 @@
   } else if (!st.none) {
     msg(st.reason, 'bad');
   } else {
-    msg('Willkommen! Bitte geben Sie Ihren Lizenz-Key ein, um Reifenplatzer zu nutzen.');
+    msg('Willkommen! Bitte geben Sie Ihren Lizenz-Key ein, um TAGGO zu nutzen.');
   }
 
   async function go() {

@@ -1,4 +1,4 @@
-// Reifenplatzer – Lizenzprüfung (läuft im Hauptprozess, offline)
+// TAGGO – Lizenzprüfung (läuft im Hauptprozess, offline)
 // Ein Key sieht so aus: RP1.<Daten>.<Signatur>
 //   Daten    = Base64url von JSON { n: Name, e: Ablaufdatum "JJJJ-MM-TT", i: Ausstellungsdatum, id }
 //   Signatur = Ed25519-Signatur über den Daten-Teil, erstellt mit dem privaten Schlüssel (nur beim Hersteller)
@@ -24,7 +24,7 @@ function b64urlDecode(s) {
 function decodeKey(key) {
   const clean = String(key || '').replace(/\s+/g, '');
   const parts = clean.split('.');
-  if (parts.length !== 3 || parts[0] !== 'RP1') return { ok: false, reason: 'Das ist kein gültiger Reifenplatzer-Key.' };
+  if (parts.length !== 3 || parts[0] !== 'RP1') return { ok: false, reason: 'Das ist kein gültiger TAGGO-Key.' };
   let data;
   try {
     const sig = b64urlDecode(parts[2]);

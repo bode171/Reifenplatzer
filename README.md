@@ -1,13 +1,13 @@
-# Reifenplatzer
+# TAGGO
 
 Videoanalyse für Eishockey und Teamsport unter Windows: Videos taggen, auf dem Video zeichnen, Szenen vergleichen und als Video, CSV oder PDF exportieren.
 
 ## Setup.exe direkt am PC bauen (ohne GitHub)
 
 1. **Node.js** (Version „LTS“) von https://nodejs.org installieren. Das ist einmalig nötig.
-2. Diesen Ordner entpacken, z. B. nach `C:\Reifenplatzer-Code`.
+2. Diesen Ordner entpacken, z. B. nach `C:\TAGGO-Code`.
 3. **`Setup-bauen.bat`** doppelklicken. Beim ersten Mal werden etwa 300 MB geladen, das dauert ein paar Minuten.
-4. Danach öffnet sich der Ordner `dist` mit `Reifenplatzer-Setup-….exe`. Diese Datei kannst du auf beide PCs kopieren und installieren.
+4. Danach öffnet sich der Ordner `dist` mit `TAGGO-Setup-….exe`. Diese Datei kannst du auf beide PCs kopieren und installieren.
 
 Falls eine Meldung mit „symbolic link“ erscheint: `Setup-bauen.bat` mit Rechtsklick → **Als Administrator ausführen**.
 
@@ -19,8 +19,8 @@ Falls eine Meldung mit „symbolic link“ erscheint: `Setup-bauen.bat` mit Rech
    Falls er beim Hochladen fehlt (Windows zeigt Ordner mit Punkt manchmal nicht an): *Add file → Create new file*, als Namen
    `.github/workflows/build.yml` eintippen und den Inhalt der Datei hineinkopieren.
 3. Oben auf **Actions** klicken. Der Lauf „Windows-Setup bauen“ startet von selbst (sonst links auswählen → *Run workflow*).
-4. Nach ca. 5–8 Minuten ist der Lauf grün. Lauf anklicken → unten bei **Artifacts** auf **Reifenplatzer-Setup** klicken.
-   Du bekommst eine ZIP-Datei, darin liegt `Reifenplatzer-Setup-1.0.0.exe`.
+4. Nach ca. 5–8 Minuten ist der Lauf grün. Lauf anklicken → unten bei **Artifacts** auf **TAGGO-Setup** klicken.
+   Du bekommst eine ZIP-Datei, darin liegt `TAGGO-Setup-1.0.0.exe`.
 5. Die Setup.exe auf beiden PCs ausführen.
    Windows zeigt eventuell „Der Computer wurde durch Windows geschützt“, weil das Programm nicht signiert ist:
    **Weitere Informationen → Trotzdem ausführen**.
@@ -35,9 +35,9 @@ Kurz vor dem Ablauf (14 Tage) erinnert das Programm daran. Danach muss ein neuer
 
 **Key erstellen:** `Lizenz-erstellen.bat` doppelklicken, Name und Datum eingeben (z. B. `30.06.2027`, oder `12m` = 12 Monate).
 Der Key liegt danach in der Zwischenablage und kann per E-Mail verschickt werden. Alle Keys werden in
-`DokumenteReifenplatzer-Lizenzausgestellte-lizenzen.csv` mitgeschrieben.
+`Dokumente\Reifenplatzer-Lizenz\ausgestellte-lizenzen.csv` mitgeschrieben.
 
-**Wichtig:** Keys können nur mit der Datei `DokumenteReifenplatzer-Lizenzprivater-schluessel.pem` erstellt werden.
+**Wichtig:** Keys können nur mit der Datei `Dokumente\Reifenplatzer-Lizenz\privater-schluessel.pem` erstellt werden.
 Diese Datei **niemals weitergeben und nie auf GitHub hochladen**, aber unbedingt **eine Sicherungskopie** (z. B. USB-Stick) machen.
 Geht sie verloren, können keine neuen Keys mehr erstellt werden.
 
@@ -88,7 +88,7 @@ Die Tasten der Tag-Buttons haben Vorrang vor diesen Kürzeln.
 
 ## Zwei PCs
 
-Jeder PC speichert seine Projekte und Panels getrennt (unter `%APPDATA%\Reifenplatzer\daten`).
+Jeder PC speichert seine Projekte und Panels getrennt (unter `%APPDATA%\TAGGO\daten`).
 So bringst du etwas auf den anderen PC:
 
 - **Panel:** Tag-Panels → **Export** → Datei auf den anderen PC kopieren → dort **Import**.

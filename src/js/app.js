@@ -1,4 +1,4 @@
-// Reifenplatzer – Hauptlogik der Oberfläche
+// TAGGO – Hauptlogik der Oberfläche
 import { $, $$, uid, esc, fmtTime, fmtDur, debounce, clamp, el, textOn, PALETTE, keyLabel, deepClone } from './util.js';
 import { defaultPanels } from './defaults.js';
 import { Drawer, drawShapes } from './draw.js';
@@ -228,7 +228,7 @@ async function exportProject(p) {
 async function importProject() {
   const data = await api.importJson({ ext: 'reifen' });
   if (!data) return;
-  if (!Array.isArray(data.events) || !Array.isArray(data.videos)) { toast('Das ist keine Reifenplatzer-Projektdatei.'); return; }
+  if (!Array.isArray(data.events) || !Array.isArray(data.videos)) { toast('Das ist keine TAGGO-Projektdatei.'); return; }
   if (data.panel && !S.panels.some((x) => x.id === data.panel.id)) { S.panels.push(data.panel); savePanels(); refreshPanelSelect(); }
   const list = await api.listProjects();
   if (list.some((x) => x.id === data.id)) {
@@ -1200,7 +1200,7 @@ $('#btnHelp').addEventListener('click', async () => {
     ['Panel-Tasten', 'Jeder Tag-Button kann eine eigene Taste haben (Tag-Panels → Bearbeiten). Panel-Tasten haben Vorrang.']
   ];
   openModal(el('div', {}, [
-    el('h2', { text: 'Reifenplatzer – Hilfe' }),
+    el('h2', { text: 'TAGGO – Hilfe' }),
     el('p', { class: 'muted', html: 'So geht’s: <b>Projekt</b> anlegen → <b>Video hinzufügen</b> → beim Abspielen auf die <b>Tag-Buttons</b> klicken. Jeder Klick erzeugt einen Clip (Zeit davor/danach je Button einstellbar). Danach Zusätze wie Spieler oder Bewertung anklicken. Zum Zeichnen das Video anhalten und links ein Werkzeug wählen. Zeichnungen werden an dieser Stelle gespeichert und beim Abspielen gezeigt.' }),
     el('div', { class: 'help-grid' }, rows.flatMap(([k, d]) => [el('div', {}, [el('kbd', { text: k })]), el('div', { text: d })])),
     el('p', { class: 'muted small', html: `Version ${esc(info.version)} · ffmpeg ${info.ffmpeg ? 'bereit' : '<b style="color:#ff8a80">fehlt</b>'} · Daten: ${esc(info.dataDir)}` }),

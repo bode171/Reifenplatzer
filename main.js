@@ -1,4 +1,4 @@
-// Reifenplatzer – Hauptprozess (Fenster, Dateien, ffmpeg)
+// TAGGO – Hauptprozess (Fenster, Dateien, ffmpeg)
 'use strict';
 
 const { app, BrowserWindow, ipcMain, dialog, shell, Menu, protocol } = require('electron');
@@ -172,7 +172,7 @@ function createWindow() {
     minWidth: 1100,
     minHeight: 680,
     backgroundColor: '#0e1014',
-    title: 'Reifenplatzer',
+    title: 'TAGGO',
     icon: path.join(__dirname, 'src', 'icon.png'),
     autoHideMenuBar: true,
     webPreferences: {
@@ -192,6 +192,22 @@ function createWindow() {
     if (input.type === 'keyDown' && input.key === 'F11') win.setFullScreen(!win.isFullScreen());
   });
 }
+
+// ---------- Umbenennung Reifenplatzer -> TAGGO: alte Daten (Projekte, Panels, Lizenz) übernehmen ----------
+(function migrateOldData() {
+  try {
+    const appData = app.getPath('appData');
+    const neu = path.join(appData, 'TAGGO');
+    const alt = path.join(appData, 'Reifenplatzer');
+    if (fs.existsSync(path.join(neu, 'daten')) || !fs.existsSync(path.join(alt, 'daten'))) return;
+    try {
+      if (!fs.existsSync(neu)) { fs.renameSync(alt, neu); return; }
+    } catch (e) { /* Ordner gesperrt -> kopieren */ }
+    fs.cpSync(path.join(alt, 'daten'), path.join(neu, 'daten'), { recursive: true });
+  } catch (e) {
+    console.error('Datenübernahme fehlgeschlagen:', e);
+  }
+})();
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -274,7 +290,7 @@ ipcMain.handle('json:export', async (e, { defaultName, data, ext }) => {
   const r = await dialog.showSaveDialog(win, {
     title: 'Speichern unter',
     defaultPath: safeName(defaultName) + '.' + ext,
-    filters: [{ name: 'Reifenplatzer-Datei', extensions: [ext] }]
+    filters: [{ name: 'TAGGO-Datei', extensions: [ext] }]
   });
   if (r.canceled || !r.filePath) return null;
   fs.writeFileSync(r.filePath, JSON.stringify(data, null, 2), 'utf8');
@@ -284,7 +300,7 @@ ipcMain.handle('json:import', async (e, { ext }) => {
   const r = await dialog.showOpenDialog(win, {
     title: 'Datei öffnen',
     properties: ['openFile'],
-    filters: [{ name: 'Reifenplatzer-Datei', extensions: [ext, 'json'] }]
+    filters: [{ name: 'TAGGO-Datei', extensions: [ext, 'json'] }]
   });
   if (r.canceled || !r.filePaths.length) return null;
   return readJson(r.filePaths[0], null);
@@ -314,9 +330,9 @@ ipcMain.handle('file:reveal', (e, file) => { shell.showItemInFolder(file); retur
 ipcMain.handle('video:convert', async (e, file) => {
   const info = await probeVideo(file);
   const parsed = path.parse(file);
-  let out = path.join(parsed.dir, parsed.name + '_reifenplatzer.mp4');
+  let out = path.join(parsed.dir, parsed.name + '_taggo.mp4');
   let n = 2;
-  while (fs.existsSync(out)) out = path.join(parsed.dir, `${parsed.name}_reifenplatzer_${n++}.mp4`);
+  while (fs.existsSync(out)) out = path.join(parsed.dir, `${parsed.name}_taggo_${n++}.mp4`);
   const args = ['-y', '-i', file, '-map', '0:v:0', '-map', '0:a:0?', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20',
     '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart', out];
   sendProgress({ kind: 'convert', label: 'Video wird umgewandelt …', value: 0 });
@@ -431,7 +447,7 @@ ipcMain.handle('clips:export', async (e, { clips, mode, defaultName }) => {
     target = r.filePath;
   }
 
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'reifenplatzer-'));
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'taggo-'));
   const parts = [];
   try {
     const plans = clips.map((c, i) => planClip(c, i, tmpDir));
@@ -488,7 +504,7 @@ ipcMain.handle('report:pdf', async (e, { html, defaultName, landscape }) => {
     filters: [{ name: 'PDF', extensions: ['pdf'] }]
   });
   if (r.canceled || !r.filePath) return null;
-  const tmp = path.join(os.tmpdir(), `reifenplatzer-bericht-${Date.now()}.html`);
+  const tmp = path.join(os.tmpdir(), `taggo-bericht-${Date.now()}.html`);
   fs.writeFileSync(tmp, html, 'utf8');
   const pdfWin = new BrowserWindow({ show: false, webPreferences: { offscreen: true } });
   try {

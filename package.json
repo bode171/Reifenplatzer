@@ -1,10 +1,10 @@
 {
-  "name": "reifenplatzer",
-  "productName": "Reifenplatzer",
-  "version": "1.3.0",
+  "name": "taggo",
+  "productName": "TAGGO",
+  "version": "1.4.0",
   "description": "Videoanalyse für Eishockey und Teamsport – taggen, zeichnen, vergleichen, exportieren",
   "main": "main.js",
-  "author": "Reifenplatzer",
+  "author": "TAGGO",
   "license": "UNLICENSED",
   "private": true,
   "scripts": {
@@ -20,8 +20,8 @@
   },
   "build": {
     "appId": "de.reifenplatzer.app",
-    "productName": "Reifenplatzer",
-    "copyright": "Reifenplatzer",
+    "productName": "TAGGO",
+    "copyright": "TAGGO",
     "directories": {
       "output": "dist",
       "buildResources": "build"
@@ -51,8 +51,8 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Reifenplatzer",
-      "artifactName": "Reifenplatzer-Setup-${version}.exe",
+      "shortcutName": "TAGGO",
+      "artifactName": "TAGGO-Setup-${version}.exe",
       "language": "1031"
     }
   }

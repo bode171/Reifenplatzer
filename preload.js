@@ -1,4 +1,4 @@
-// Reifenplatzer – sichere Brücke zwischen Oberfläche und Hauptprozess
+// TAGGO – sichere Brücke zwischen Oberfläche und Hauptprozess
 'use strict';
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 

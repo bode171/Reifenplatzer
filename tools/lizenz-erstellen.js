@@ -1,4 +1,4 @@
-// Reifenplatzer – Lizenz-Keys erstellen (nur für den Hersteller, wird NICHT mit dem Programm ausgeliefert)
+// TAGGO – Lizenz-Keys erstellen (nur für den Hersteller, wird NICHT mit dem Programm ausgeliefert)
 // Braucht den privaten Schlüssel. Er liegt NICHT im Code-Ordner, sondern standardmäßig in
 //   Dokumente\Reifenplatzer-Lizenz\privater-schluessel.pem
 // (anderer Ort: Umgebungsvariable RP_LIZENZ_ORDNER setzen).
@@ -50,7 +50,7 @@ async function main() {
   let [name, until] = process.argv.slice(2);
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
   const ask = (q) => new Promise((r) => rl.question(q, r));
-  console.log('\n  ===== Reifenplatzer: Lizenz-Key erstellen =====\n');
+  console.log('\n  ===== TAGGO: Lizenz-Key erstellen =====\n');
   while (!name || !name.trim()) name = await ask('  Für wen ist der Key (Name / Verein)? ');
   let date = parseDate(until);
   while (!date) {

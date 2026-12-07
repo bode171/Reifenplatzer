@@ -1,8 +1,8 @@
 @echo off
-title Reifenplatzer - Setup bauen
+title TAGGO - Setup bauen
 cd /d "%~dp0"
 echo.
-echo  ===== Reifenplatzer: Setup.exe bauen =====
+echo  ===== TAGGO: Setup.exe bauen =====
 echo.
 where node >nul 2>nul
 if errorlevel 1 (

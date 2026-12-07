@@ -56,7 +56,7 @@ select { cursor: pointer; }
 /* Kopfzeile */
 .topbar { height: 52px; display: flex; align-items: center; gap: 16px; padding: 0 14px; background: var(--top); border-bottom: 1px solid var(--line); }
 .brand { display: flex; align-items: center; gap: 9px; font-weight: 800; font-size: 17px; letter-spacing: .3px; }
-.brand .logo { width: 30px; height: 30px; }
+.brand .logo { width: 30px; height: 30px; border-radius: 7px; object-fit: contain; }
 .project-btn { background: var(--bg3); border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; cursor: pointer; max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .project-btn:hover { border-color: var(--orange); }
 .caret { color: var(--muted); }
