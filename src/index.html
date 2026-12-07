@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; media-src 'self' rpmedia: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' rpmedia:">
+  <title>Reifenplatzer</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <svg viewBox="0 0 64 64" class="logo" aria-hidden="true">
+        <circle cx="32" cy="32" r="27" fill="#22262e" stroke="#ff7a1a" stroke-width="5"/>
+        <circle cx="32" cy="32" r="11" fill="#0e1014" stroke="#2f8cff" stroke-width="4"/>
+        <path d="M46 9 l4 -6 M52 14 l7 -3 M55 21 l7 1" stroke="#ff7a1a" stroke-width="3.5" stroke-linecap="round"/>
+      </svg>
+      <span>Reifenplatzer</span>
+    </div>
+    <button id="btnProjects" class="project-btn" title="Projekte verwalten">
+      <span class="muted">Projekt:</span> <strong id="projectName">–</strong> <span class="caret">▾</span>
+    </button>
+    <nav class="tabs" id="tabs">
+      <button data-view="analyse" class="active">Analyse</button>
+      <button data-view="compare">Vergleich</button>
+      <button data-view="stats">Statistik</button>
+      <button data-view="panels">Tag-Panels</button>
+    </nav>
+    <div class="topbar-right">
+      <div id="progress" class="progress hidden"><div class="progress-label"></div><div class="progress-bar"><i></i></div></div>
+      <button id="btnHelp" class="icon-btn" title="Hilfe &amp; Tastenkürzel">?</button>
+    </div>
+  </header>
+
+  <main>
+    <!-- ================= ANALYSE ================= -->
+    <section class="view active" id="view-analyse">
+      <div class="analyse-main">
+        <div class="videobar">
+          <select id="videoSelect" title="Video im Projekt wählen"></select>
+          <button id="btnAddVideo" class="btn">+ Video hinzufügen</button>
+          <button id="btnRemoveVideo" class="btn ghost" title="Video aus dem Projekt entfernen">Entfernen</button>
+          <span id="videoInfo" class="muted small"></span>
+          <span class="spacer"></span>
+          <button id="btnRelink" class="btn warn hidden">Video suchen …</button>
+          <button id="btnConvert" class="btn ghost hidden" title="Video in gut abspielbares MP4 (H.264) umwandeln">In MP4 umwandeln</button>
+        </div>
+
+        <div class="stage-wrap">
+          <div class="draw-tools" id="drawTools">
+            <button data-tool="none" class="active" title="Video (Klick = Play/Pause)">▶︎</button>
+            <button data-tool="select" title="Auswählen &amp; verschieben (Entf = löschen)">⬚</button>
+            <button data-tool="arrow" title="Pfeil (Umschalt = gerade)">➚</button>
+            <button data-tool="line" title="Linie">╱</button>
+            <button data-tool="free" title="Freihand">✎</button>
+            <button data-tool="ellipse" title="Kreis / Ellipse">◯</button>
+            <button data-tool="rect" title="Rechteck">▭</button>
+            <button data-tool="spot" title="Spotlight-Kegel auf Spieler">✦</button>
+            <button data-tool="text" title="Text">T</button>
+            <div class="sep"></div>
+            <div class="swatches" id="swatches"></div>
+            <select id="drawWidth" title="Strichstärke">
+              <option value="3">dünn</option>
+              <option value="5" selected>mittel</option>
+              <option value="8">dick</option>
+            </select>
+            <button id="drawDash" title="Gestrichelt" class="toggle">┄</button>
+            <div class="sep"></div>
+            <button id="drawUndo" title="Letzte Form zurück">↶</button>
+            <button id="drawClear" title="Zeichnung an dieser Stelle löschen">🗑</button>
+            <button id="drawSnap" title="Standbild mit Zeichnung als PNG speichern">📷</button>
+            <button id="drawHide" title="Zeichnungen ein-/ausblenden" class="toggle on">👁</button>
+          </div>
+          <div class="stage" id="stage">
+            <video id="video" preload="auto" crossorigin="anonymous"></video>
+            <canvas id="drawCanvas"></canvas>
+            <div class="stage-empty" id="stageEmpty">
+              <div class="big">🎬</div>
+              <div>Noch kein Video im Projekt.</div>
+              <button class="btn primary" id="btnAddVideo2">Video hinzufügen</button>
+              <div class="muted small">Oder Videodatei hierher ziehen</div>
+            </div>
+            <div class="stage-msg hidden" id="stageMsg"></div>
+            <div class="clip-badge hidden" id="clipBadge"></div>
+          </div>
+        </div>
+
+        <div class="controls">
+          <button id="btnBack5" class="ctl" title="5 s zurück (Umschalt+←)">⏪</button>
+          <button id="btnPrevFrame" class="ctl" title="1 Bild zurück (←)">◀︎|</button>
+          <button id="btnPlay" class="ctl play" title="Abspielen / Pause (Leertaste)">▶︎</button>
+          <button id="btnNextFrame" class="ctl" title="1 Bild vor (→)">|▶︎</button>
+          <button id="btnFwd5" class="ctl" title="5 s vor (Umschalt+→)">⏩</button>
+          <span class="time" id="timeLabel">00:00.00 / 00:00.00</span>
+          <label class="speed" title="Geschwindigkeit ( [ und ] )">
+            Tempo
+            <select id="speedSelect">
+              <option value="0.1">0,1×</option>
+              <option value="0.25">0,25×</option>
+              <option value="0.5">0,5×</option>
+              <option value="0.75">0,75×</option>
+              <option value="1" selected>1×</option>
+              <option value="1.5">1,5×</option>
+              <option value="2">2×</option>
+              <option value="4">4×</option>
+            </select>
+          </label>
+          <button id="btnLoop" class="ctl toggle" title="Clip in Schleife">🔁</button>
+          <button id="btnHoldDraw" class="ctl toggle on" title="Bei Zeichnungen anhalten">✋</button>
+          <label class="hold" title="So lange wird bei einer Zeichnung angehalten">
+            <select id="holdSelect">
+              <option value="2">2 s</option>
+              <option value="3" selected>3 s</option>
+              <option value="5">5 s</option>
+              <option value="0">bis Play</option>
+            </select>
+          </label>
+          <span class="spacer"></span>
+          <button id="btnMute" class="ctl" title="Ton an/aus (M)">🔊</button>
+          <button id="btnFull" class="ctl" title="Vollbild (F)">⛶</button>
+        </div>
+
+        <div class="timeline-wrap"><canvas id="timeline"></canvas></div>
+      </div>
+
+      <aside class="sidebar">
+        <div class="side-head">
+          <select id="panelSelect" title="Tag-Panel wählen"></select>
+          <button id="btnEditPanel" class="btn ghost small" title="Panel bearbeiten">Bearbeiten</button>
+        </div>
+        <div id="tagButtons" class="tag-grid"></div>
+        <div id="descriptors" class="descriptors"></div>
+        <div class="hint muted small" id="descHint">Zusatz-Infos gehören immer zum markierten Clip.</div>
+
+        <div class="clips-head">
+          <strong>Clips <span id="clipCount" class="muted"></span></strong>
+          <span class="spacer"></span>
+          <button id="btnPlaylist" class="btn small primary" title="Gefilterte Clips nacheinander abspielen">▶︎ Playlist</button>
+          <div class="menu-wrap">
+            <button id="btnExportMenu" class="btn small">Export ▾</button>
+            <div class="menu hidden" id="exportMenu">
+              <button data-exp="video">Playlist als ein Video (MP4)</button>
+              <button data-exp="folder">Clips einzeln in Ordner</button>
+              <button data-exp="csv">Clip-Liste als CSV (Excel)</button>
+              <button data-exp="pdf">Bericht als PDF</button>
+            </div>
+          </div>
+        </div>
+        <div class="clip-filters">
+          <select id="filterTag"><option value="">Alle Tags</option></select>
+          <select id="filterDesc"><option value="">Alle Zusätze</option></select>
+          <select id="filterVideo"><option value="">Alle Videos</option><option value="current">Nur dieses Video</option></select>
+          <button id="filterFav" class="btn small ghost toggle" title="Nur Favoriten">★</button>
+        </div>
+        <div id="clipList" class="clip-list"></div>
+        <div class="clip-edit hidden" id="clipEdit">
+          <div class="clip-edit-row">
+            <button id="ceStart" class="btn small" title="Start auf aktuelle Position setzen (I)">Start hier</button>
+            <button id="ceEnd" class="btn small" title="Ende auf aktuelle Position setzen (O)">Ende hier</button>
+            <button id="cePlay" class="btn small" title="Clip abspielen">▶︎</button>
+            <button id="ceDelete" class="btn small danger" title="Clip löschen (Entf)">Löschen</button>
+          </div>
+          <input id="ceNote" type="text" placeholder="Notiz zum Clip …">
+        </div>
+      </aside>
+    </section>
+
+    <!-- ================= VERGLEICH ================= -->
+    <section class="view" id="view-compare">
+      <div class="compare-top">
+        <label class="chk"><input type="checkbox" id="cmpSync" checked> Synchron steuern</label>
+        <button id="cmpBack" class="ctl" title="1 Bild zurück">◀︎|</button>
+        <button id="cmpPlay" class="ctl play" title="Beide abspielen / Pause">▶︎</button>
+        <button id="cmpFwd" class="ctl" title="1 Bild vor">|▶︎</button>
+        <label class="speed">Tempo
+          <select id="cmpSpeed">
+            <option value="0.1">0,1×</option><option value="0.25">0,25×</option><option value="0.5" selected>0,5×</option>
+            <option value="0.75">0,75×</option><option value="1">1×</option>
+          </select>
+        </label>
+        <label class="chk"><input type="radio" name="cmpLayout" value="side" checked> Nebeneinander</label>
+        <label class="chk"><input type="radio" name="cmpLayout" value="stack"> Übereinander</label>
+        <span class="spacer"></span>
+        <button id="cmpSnap" class="btn small" title="Beide Bilder nebeneinander als PNG speichern">📷 Standbild</button>
+      </div>
+      <div class="compare-panes" id="cmpPanes">
+        <div class="cmp-pane" data-pane="0"></div>
+        <div class="cmp-pane" data-pane="1"></div>
+      </div>
+    </section>
+
+    <!-- ================= STATISTIK ================= -->
+    <section class="view" id="view-stats">
+      <div class="stats-top">
+        <select id="statsVideo"><option value="">Alle Videos im Projekt</option></select>
+        <select id="statsGroup"></select>
+        <span class="spacer"></span>
+        <button id="statsCsv" class="btn small">CSV exportieren</button>
+        <button id="statsPdf" class="btn small primary">PDF-Bericht</button>
+      </div>
+      <div id="statsBody" class="stats-body"></div>
+    </section>
+
+    <!-- ================= PANELS ================= -->
+    <section class="view" id="view-panels">
+      <div class="panels-layout">
+        <div class="panels-list">
+          <div class="panels-list-head">
+            <strong>Tag-Panels</strong>
+          </div>
+          <div id="panelList"></div>
+          <div class="panels-actions">
+            <button id="pnNew" class="btn small">+ Neu</button>
+            <button id="pnDup" class="btn small">Kopieren</button>
+            <button id="pnImport" class="btn small">Import</button>
+            <button id="pnExport" class="btn small">Export</button>
+            <button id="pnDelete" class="btn small danger">Löschen</button>
+          </div>
+        </div>
+        <div class="panel-editor" id="panelEditor"></div>
+      </div>
+    </section>
+  </main>
+
+  <div class="modal-back hidden" id="modalBack"><div class="modal" id="modal"></div></div>
+  <div class="toast hidden" id="toast"></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
