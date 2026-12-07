@@ -4,6 +4,13 @@ import { fmtTime, clamp } from './util.js';
 const LABEL_W = 118;
 const RULER_H = 20;
 
+// Farben für dunkles und helles Design
+const PAL = {
+  dark: { bg: '#12151b', laneA: '#1a1f27', laneB: '#161a21', label: '#c9d1dc', hint: '#5d6776', ruler: '#0e1014', grid: '#2a313c', rulerText: '#7f8a99', mark: '#ffffff', accent: '#ff7a1a' },
+  light: { bg: '#f7f8fa', laneA: '#ffffff', laneB: '#eef1f5', label: '#2a313c', hint: '#8b95a5', ruler: '#e3e8ef', grid: '#d2d8e1', rulerText: '#5b6472', mark: '#111418', accent: '#f26b0f' }
+};
+const pal = () => (document.body.classList.contains('light') ? PAL.light : PAL.dark);
+
 export class Timeline {
   constructor(canvas, opts) {
     this.canvas = canvas;
@@ -58,7 +65,8 @@ export class Timeline {
     const c = this.ctx;
     c.setTransform(dpr, 0, 0, dpr, 0, 0);
     c.clearRect(0, 0, W, H);
-    c.fillStyle = '#12151b';
+    const P = pal();
+    c.fillStyle = P.bg;
     c.fillRect(0, 0, W, H);
 
     const dur = this.o.getDuration();
@@ -74,11 +82,11 @@ export class Timeline {
     lanes.forEach((lane, i) => {
       const y = RULER_H + 2 + i * laneH;
       if (y > H) return;
-      c.fillStyle = i % 2 ? '#161a21' : '#1a1f27';
+      c.fillStyle = i % 2 ? P.laneB : P.laneA;
       c.fillRect(0, y, W, laneH);
       c.fillStyle = lane.color;
       c.fillRect(6, y + laneH / 2 - 4, 8, 8);
-      c.fillStyle = '#c9d1dc';
+      c.fillStyle = P.label;
       c.save();
       c.beginPath(); c.rect(0, y, LABEL_W - 6, laneH); c.clip();
       c.fillText(lane.label, 20, y + laneH / 2);
@@ -86,7 +94,7 @@ export class Timeline {
       lane._y = y;
     });
     if (!lanes.length) {
-      c.fillStyle = '#5d6776';
+      c.fillStyle = P.hint;
       c.fillText('Noch keine Tags – tippe rechts auf einen Tag-Button.', LABEL_W, RULER_H + 22);
     }
 
@@ -96,10 +104,10 @@ export class Timeline {
       const span = r.end - r.start;
       const steps = [0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800];
       const step = steps.find((s) => (W - LABEL_W) / (span / s) >= 70) || 3600;
-      c.fillStyle = '#0e1014';
+      c.fillStyle = P.ruler;
       c.fillRect(LABEL_W, 0, W - LABEL_W, RULER_H);
-      c.strokeStyle = '#2a313c';
-      c.fillStyle = '#7f8a99';
+      c.strokeStyle = P.grid;
+      c.fillStyle = P.rulerText;
       c.lineWidth = 1;
       for (let t = Math.ceil(r.start / step) * step; t <= r.end; t += step) {
         const x = Math.round(this.xOf(t, W)) + 0.5;
@@ -125,7 +133,7 @@ export class Timeline {
           c.fillRect(x2 - 2, y, 2, h);
         }
         if (ev.id === sel) {
-          c.strokeStyle = '#ffffff';
+          c.strokeStyle = P.mark;
           c.lineWidth = 2;
           c.strokeRect(x1 + 1, y + 1, x2 - x1 - 2, h - 2);
         }
@@ -139,7 +147,7 @@ export class Timeline {
       for (const m of this.o.getMarks()) {
         if (m < r.start || m > r.end) continue;
         const x = this.xOf(m, W);
-        c.fillStyle = '#ffffff';
+        c.fillStyle = P.mark;
         c.beginPath(); c.moveTo(x, RULER_H - 9); c.lineTo(x + 5, RULER_H - 4); c.lineTo(x, RULER_H + 1); c.lineTo(x - 5, RULER_H - 4); c.closePath(); c.fill();
       }
 
@@ -147,18 +155,18 @@ export class Timeline {
       const t = this.o.getTime();
       if (t >= r.start && t <= r.end) {
         const x = Math.round(this.xOf(t, W)) + 0.5;
-        c.strokeStyle = '#ff7a1a';
+        c.strokeStyle = P.accent;
         c.lineWidth = 2;
         c.beginPath(); c.moveTo(x, 0); c.lineTo(x, H); c.stroke();
-        c.fillStyle = '#ff7a1a';
+        c.fillStyle = P.accent;
         c.beginPath(); c.moveTo(x - 6, 0); c.lineTo(x + 6, 0); c.lineTo(x, 8); c.closePath(); c.fill();
       }
 
       if (this.view) {
-        c.fillStyle = '#ff7a1a';
+        c.fillStyle = P.accent;
         c.fillText('Zoom ' + Math.round(dur / span) + '×  (Doppelklick = alles)', 8, RULER_H / 2);
       } else {
-        c.fillStyle = '#5d6776';
+        c.fillStyle = P.hint;
         c.fillText('Mausrad = Zoom', 8, RULER_H / 2);
       }
     }

@@ -1194,6 +1194,8 @@ $('#btnHelp').addEventListener('click', async () => {
     ['L', 'Schleife an/aus'], ['M', 'Ton an/aus'], ['Esc', 'Zeichenwerkzeug beenden'], ['F11', 'Programm im Vollbild'],
     ['Doppelklick Video', 'Video im Vollbild'], ['Mausrad Zeitleiste', 'Zoomen (Umschalt = verschieben)'],
     ['Präsentation', 'Links die Clip-Liste nach Tags, rechts das Video. ↑/↓ = Clip wechseln, F = Vollbild, B = Liste ein/aus'],
+    ['Vergleich', '▶︎ Beide starten = beide Videos gleichzeitig, ⟲ Startpunkte = beide zurück auf den Startpunkt'],
+    ['⚙ Einstellungen', 'Hell oder Dunkel, Lizenz anzeigen und ändern'],
     ['Textfeld', 'Werkzeug T: ins Video klicken = neues Textfeld, auf ein Textfeld klicken = bearbeiten'],
     ['Panel-Tasten', 'Jeder Tag-Button kann eine eigene Taste haben (Tag-Panels → Bearbeiten). Panel-Tasten haben Vorrang.']
   ];
@@ -1209,9 +1211,51 @@ $('#btnHelp').addEventListener('click', async () => {
   ]), { wide: true });
 });
 
+// ------------------------------------------------------------------ Einstellungen
+function applyTheme() {
+  document.body.classList.toggle('light', S.settings.theme === 'light');
+  timeline.render();
+  drawer.render();
+}
+
+async function showSettings() {
+  const lic = await api.licenseStatus();
+  const fmtD = (iso) => { const [y, m, d] = String(iso || '').split('-'); return d ? `${d}.${m}.${y}` : '–'; };
+  const pick = (val, cls, label) => {
+    const b = el('button', { class: cls + (S.settings.theme === val || (!S.settings.theme && val === 'dark') ? ' on' : ''), onclick: () => {
+      S.settings.theme = val; saveSettings(); applyTheme();
+      box.querySelectorAll('.theme-pick button').forEach((x) => x.classList.toggle('on', x === b));
+    } }, [label, el('i')]);
+    return b;
+  };
+  const box = el('div', {}, [
+    el('h2', { text: 'Einstellungen' }),
+    el('div', { class: 'set-row' }, [
+      el('span', { text: 'Darstellung' }),
+      el('div', { class: 'theme-pick' }, [pick('dark', 'tp-dark', '🌙 Dunkel'), pick('light', 'tp-light', '☀ Hell')])
+    ]),
+    el('p', { class: 'muted small', text: 'Dunkel schont die Augen in dunklen Räumen, Hell ist besser bei Tageslicht und auf dem Beamer. Das Video selbst bleibt immer auf schwarzem Grund.' }),
+    el('div', { class: 'set-row' }, [
+      el('span', { text: 'Lizenz' }),
+      el('div', {}, [
+        el('div', { style: { fontWeight: '600' }, text: lic.ok ? `${lic.name || '–'}` : 'keine gültige Lizenz' }),
+        el('div', { class: 'muted small', text: lic.ok ? `gültig bis ${fmtD(lic.expires)} (noch ${lic.daysLeft} Tage)` : '' })
+      ])
+    ]),
+    el('div', { class: 'actions' }, [
+      el('button', { class: 'btn', text: 'Lizenz-Key ändern …', onclick: async () => { closeModal(); await saveProject.flush(); api.licenseChange(); } }),
+      el('button', { class: 'btn', text: 'Datenordner öffnen', onclick: () => api.openDataDir() }),
+      el('button', { class: 'btn primary', text: 'Schließen', onclick: closeModal })
+    ])
+  ]);
+  openModal(box);
+}
+$('#btnSettings').addEventListener('click', showSettings);
+
 // ------------------------------------------------------------------ Start
 async function start() {
   S.settings = (await api.loadSettings()) || {};
+  applyTheme();
   S.holdDraw = S.settings.holdDraw !== false;
   S.holdSecs = S.settings.holdSecs ?? 3;
   $('#btnHoldDraw').classList.toggle('on', S.holdDraw);
@@ -1233,6 +1277,13 @@ async function start() {
   if (!p) p = newProjectObj('Mein erstes Projekt');
   await openProject(p);
   requestAnimationFrame(tick);
+
+  // Hinweis kurz vor Ablauf der Lizenz
+  const lic = await api.licenseStatus();
+  if (lic.ok && lic.daysLeft <= 14) {
+    const [y, m, d] = lic.expires.split('-');
+    toast(`Die Lizenz läuft am <b>${d}.${m}.${y}</b> ab (noch ${lic.daysLeft} Tage). Bitte rechtzeitig einen neuen Key besorgen (⚙ → Lizenz-Key ändern).`, 9000);
+  }
 }
 
 start().catch((e) => { console.error(e); toast('Startfehler: ' + esc(e.message), 10000); });

@@ -116,10 +116,22 @@ export function initCompare(ctx) {
   const synced = () => $('#cmpSync').checked;
   const loaded = () => panes.filter((p) => p.path);
 
-  function playBoth() {
-    const ps = synced() ? loaded() : loaded().filter((p) => p.i === active);
-    const anyPlaying = ps.some((p) => !p.video.paused);
-    ps.forEach((p) => (anyPlaying ? p.video.pause() : p.video.play().catch(() => {})));
+  // Beide Videos gleichzeitig starten: erst warten, bis beide abspielbereit sind, dann im selben Moment starten
+  let starting = false;
+  async function playBoth() {
+    const ps = loaded();
+    if (!ps.length) { ctx.toast('Erst oben links und rechts ein Video oder einen Clip wählen.'); return; }
+    if (ps.some((p) => !p.video.paused)) { ps.forEach((p) => p.video.pause()); return; }
+    if (starting) return;
+    starting = true;
+    try {
+      await Promise.all(ps.map((p) => (p.video.readyState >= 3 ? null : new Promise((res) => {
+        const done = () => { clearTimeout(to); p.video.removeEventListener('canplay', done); res(); };
+        const to = setTimeout(done, 3000);
+        p.video.addEventListener('canplay', done);
+      }))));
+      ps.forEach((p) => p.video.play().catch(() => {}));
+    } finally { starting = false; }
   }
   function stepBoth(n) {
     const ps = synced() ? loaded() : loaded().filter((p) => p.i === active);
@@ -128,6 +140,7 @@ export function initCompare(ctx) {
   function goMarks() { loaded().forEach((p) => { p.video.pause(); p.video.currentTime = p.mark; }); }
 
   $('#cmpPlay').addEventListener('click', playBoth);
+  $('#cmpMarks').addEventListener('click', goMarks);
   $('#cmpBack').addEventListener('click', () => stepBoth(-1));
   $('#cmpFwd').addEventListener('click', () => stepBoth(1));
   $('#cmpSpeed').addEventListener('change', (e) => panes.forEach((p) => { p.video.playbackRate = +e.target.value; }));
@@ -174,7 +187,7 @@ export function initCompare(ctx) {
         p.time.textContent = fmtTime(p.video.currentTime || 0);
         if (d && document.activeElement !== p.slider) p.slider.value = String(Math.round(((p.video.currentTime || 0) / d) * 1000));
       }
-      $('#cmpPlay').textContent = panes.some((p) => p.path && !p.video.paused) ? '❚❚' : '▶︎';
+      $('#cmpPlay').textContent = panes.some((p) => p.path && !p.video.paused) ? '❚❚ Beide anhalten' : '▶︎ Beide starten';
     }
     requestAnimationFrame(loop);
   }

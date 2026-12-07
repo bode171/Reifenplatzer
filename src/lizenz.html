@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <title>Reifenplatzer – Lizenz</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="lic-body">
+  <div class="lic-box">
+    <div class="brand lic-brand">
+      <svg viewBox="0 0 64 64" class="logo" aria-hidden="true">
+        <circle cx="32" cy="32" r="27" fill="#22262e" stroke="#ff7a1a" stroke-width="5"/>
+        <circle cx="32" cy="32" r="11" fill="#0e1014" stroke="#2f8cff" stroke-width="4"/>
+        <path d="M46 9 l4 -6 M52 14 l7 -3 M55 21 l7 1" stroke="#ff7a1a" stroke-width="3.5" stroke-linecap="round"/>
+      </svg>
+      <span>Reifenplatzer</span>
+    </div>
+    <h2 id="licTitle">Lizenz eingeben</h2>
+    <div id="licCurrent" class="lic-current hidden"></div>
+    <div id="licMsg" class="lic-msg"></div>
+    <label class="muted small" for="licKey">Lizenz-Key (beginnt mit „RP1.“)</label>
+    <textarea id="licKey" rows="4" spellcheck="false" placeholder="RP1.…"></textarea>
+    <div class="actions">
+      <button id="licQuit" class="btn">Programm beenden</button>
+      <button id="licBack" class="btn hidden">Zurück zum Programm</button>
+      <button id="licGo" class="btn primary">Freischalten</button>
+    </div>
+    <p class="muted small">Den Key erhalten Sie vom Hersteller. Einfach komplett kopieren und oben einfügen (Strg + V).</p>
+  </div>
+  <script src="lizenz-seite.js"></script>
+</body>
+</html>

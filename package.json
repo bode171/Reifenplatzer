@@ -1,7 +1,7 @@
 {
   "name": "reifenplatzer",
   "productName": "Reifenplatzer",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Videoanalyse für Eishockey und Teamsport – taggen, zeichnen, vergleichen, exportieren",
   "main": "main.js",
   "author": "Reifenplatzer",
@@ -28,6 +28,7 @@
     },
     "files": [
       "main.js",
+      "lizenz.js",
       "preload.js",
       "src/**/*",
       "package.json"

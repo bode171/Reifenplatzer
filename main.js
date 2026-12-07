@@ -7,6 +7,7 @@ const fs = require('fs');
 const os = require('os');
 const { spawn } = require('child_process');
 const { Readable } = require('stream');
+const { createLicense } = require('./lizenz');
 
 // Eigene Protokolle:
 //  rpapp://   liefert die Oberfläche aus (nötig, damit die Programm-Module geladen werden dürfen)
@@ -181,7 +182,7 @@ function createWindow() {
     }
   });
   Menu.setApplicationMenu(null);
-  win.loadURL('rpapp://app/index.html');
+  loadStartPage();
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:/.test(url)) shell.openExternal(url);
     return { action: 'deny' };
@@ -209,6 +210,32 @@ if (!app.requestSingleInstanceLock()) {
 function sendProgress(payload) {
   if (win && !win.isDestroyed()) win.webContents.send('progress', payload);
 }
+
+// ---------- Lizenz ----------
+let license = null;
+const lic = () => (license = license || createLicense(dataDir()));
+// Nur das Nötige an die Oberfläche geben (nicht den Key selbst)
+const publicInfo = (r) => ({ ok: !!r.ok, name: r.name || '', expires: r.expiresText || '', daysLeft: r.daysLeft, reason: r.reason || '', none: !!r.none, expired: !!r.expired });
+
+function loadStartPage(change = false) {
+  const st = lic().status();
+  win.loadURL(st.ok && !change ? 'rpapp://app/index.html' : 'rpapp://app/lizenz.html' + (change ? '?aendern=1' : ''));
+}
+// Läuft das Programm lange (über Mitternacht), regelmäßig nachprüfen
+setInterval(() => {
+  if (!win || win.isDestroyed()) return;
+  if (win.webContents.getURL().includes('/index.html') && !lic().status().ok) loadStartPage();
+}, 30 * 60 * 1000);
+
+ipcMain.handle('license:status', () => publicInfo(lic().status()));
+ipcMain.handle('license:activate', (e, key) => {
+  const r = lic().activate(key);
+  if (r.ok) setTimeout(() => win.loadURL('rpapp://app/index.html'), 1200);
+  return publicInfo(r);
+});
+ipcMain.handle('license:change', () => { loadStartPage(true); return true; });
+ipcMain.handle('license:open', () => { if (lic().status().ok) win.loadURL('rpapp://app/index.html'); return true; });
+ipcMain.handle('app:quit', () => { app.quit(); return true; });
 
 // ---------- IPC: Projekte & Panels ----------
 ipcMain.handle('store:list', () => {

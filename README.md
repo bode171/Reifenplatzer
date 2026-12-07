@@ -28,6 +28,19 @@ Falls eine Meldung mit „symbolic link“ erscheint: `Setup-bauen.bat` mit Rech
 **Neue Version:** Dateien auf GitHub ersetzen, in `package.json` die `version` erhöhen (z. B. `1.0.1`). GitHub baut automatisch neu.
 Die Setup.exe einfach über die alte Version installieren. Projekte und Panels bleiben erhalten.
 
+## Lizenz-Keys (ab Version 1.3.0)
+
+Das Programm startet nur mit einem gültigen **Lizenz-Key**. Jeder Key enthält einen Namen und ein **Ablaufdatum**.
+Kurz vor dem Ablauf (14 Tage) erinnert das Programm daran. Danach muss ein neuer Key eingegeben werden (⚙ → *Lizenz-Key ändern*).
+
+**Key erstellen:** `Lizenz-erstellen.bat` doppelklicken, Name und Datum eingeben (z. B. `30.06.2027`, oder `12m` = 12 Monate).
+Der Key liegt danach in der Zwischenablage und kann per E-Mail verschickt werden. Alle Keys werden in
+`DokumenteReifenplatzer-Lizenzausgestellte-lizenzen.csv` mitgeschrieben.
+
+**Wichtig:** Keys können nur mit der Datei `DokumenteReifenplatzer-Lizenzprivater-schluessel.pem` erstellt werden.
+Diese Datei **niemals weitergeben und nie auf GitHub hochladen**, aber unbedingt **eine Sicherungskopie** (z. B. USB-Stick) machen.
+Geht sie verloren, können keine neuen Keys mehr erstellt werden.
+
 ## Bedienung in Kürze
 
 - **Projekt** (oben links): pro Spiel oder Training ein Projekt. Darin können mehrere Videos liegen.
@@ -48,8 +61,9 @@ Die Setup.exe einfach über die alte Version installieren. Projekte und Panels b
   Auf ein vorhandenes Textfeld klicken (oder mit ⬚ doppelklicken) = bearbeiten oder löschen.
 - **Präsentation:** erst in der Analyse taggen und zeichnen, dann im Reiter **Präsentation** zeigen. Links stehen alle Clips gut lesbar nach Tags geordnet, rechts läuft das Video so groß wie möglich.
   Klick auf einen Clip = abspielen, ▶︎ neben einem Tag = alle Clips dieses Tags, ↑/↓ = Clip wechseln, **F** = Vollbild, **B** = Liste ein/aus.
-- **Vergleich:** zwei Videos oder Clips nebeneinander oder übereinander. Synchron oder einzeln steuern, bildgenau weiterschalten.
+- **Vergleich:** zwei Videos oder Clips nebeneinander oder übereinander. **▶︎ Beide starten** startet beide Videos im selben Moment, **⟲ Startpunkte** setzt beide auf ihren Startpunkt zurück. Bildgenau weiterschalten, synchron oder einzeln.
   Bei jedem Video einen eigenen Startpunkt setzen.
+- **Einstellungen (⚙ oben rechts):** Darstellung **Dunkel** oder **Hell**, Lizenz anzeigen und ändern.
 - **Statistik:** Anzahl pro Tag, Aufteilung nach Spieler, Bewertung usw., pro Video. Auch als PDF.
 - **Tag-Panels:** Buttons, Farben, Tasten, Zeiten und Zusatz-Gruppen frei einrichten.
   Unter **+ mehrere …** lassen sich Rückennummern auf einmal eintragen.

@@ -29,6 +29,11 @@ contextBridge.exposeInMainWorld('rp', {
   info: call('app:info'),
   openDataDir: call('app:openDataDir'),
   confirm: call('dialog:confirm'),
+  licenseStatus: call('license:status'),
+  licenseActivate: call('license:activate'),
+  licenseChange: call('license:change'),
+  licenseOpen: call('license:open'),
+  quit: call('app:quit'),
   pathForFile: (file) => { try { return webUtils.getPathForFile(file); } catch (e) { return ''; } },
   onProgress: (fn) => {
     const h = (e, p) => fn(p);
