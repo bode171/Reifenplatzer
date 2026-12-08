@@ -210,7 +210,7 @@ export function initStats(ctx) {
     if (!evs.length) { ctx.toast('Keine Clips vorhanden.'); return; }
     const v = ctx.vidById($('#statsVideo').value);
     const r = await api.savePdf({ defaultName: S.project.name + ' Bericht', html: buildReportHtml(ctx, evs, v ? v.name + ' ·' : ''), landscape: false });
-    if (r) ctx.toast('PDF gespeichert.');
+    if (r) ctx.toast(window.rp.web ? 'Bericht gespeichert – öffnen und über „Drucken“ als PDF sichern.' : 'PDF gespeichert.', 5000);
   });
 
   const prev = ctx.onViewChange;

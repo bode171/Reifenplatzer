@@ -323,3 +323,10 @@ body.lic-body { display: flex; align-items: center; justify-content: center; use
 
 /* Vergleich: großer Start-Knopf */
 .cmp-playboth { min-width: 150px; font-size: 14px; }
+
+/* Niedrige Bildschirme (Laptop, iPad quer): rechte Spalte scrollt, Clip-Liste bleibt gut nutzbar */
+@media (max-height: 900px) {
+  .sidebar { overflow-y: auto; }
+  .sidebar > * { flex-shrink: 0; }
+  .clip-list { flex: 0 0 auto; min-height: 230px; max-height: 60vh; }
+}

@@ -1,0 +1,375 @@
+// Zeichenwerkzeuge auf dem Video (Pfeil, Linie, Kreis, Rechteck, Freihand, Text, Spotlight)
+// Formen werden relativ zum Videobild gespeichert (0..1), Strichstärken relativ zu 720 px Bildhöhe.
+
+const REF_H = 720;
+
+export function videoRect(video, boxW, boxH) {
+  const vw = video.videoWidth || 16, vh = video.videoHeight || 9;
+  const s = Math.min(boxW / vw, boxH / vh);
+  const w = vw * s, h = vh * s;
+  return { x: (boxW - w) / 2, y: (boxH - h) / 2, w, h };
+}
+
+function hexToRgba(hex, a) {
+  const h = String(hex || '#ffffff').replace('#', '');
+  const f = h.length === 3 ? h.split('').map((c) => c + c).join('') : h.padEnd(6, '0');
+  return `rgba(${parseInt(f.slice(0, 2), 16)},${parseInt(f.slice(2, 4), 16)},${parseInt(f.slice(4, 6), 16)},${a})`;
+}
+
+function textOnColor(hex) {
+  const h = String(hex || '#ffffff').replace('#', '').padEnd(6, '0');
+  const r = parseInt(h.slice(0, 2), 16), g = parseInt(h.slice(2, 4), 16), b = parseInt(h.slice(4, 6), 16);
+  return (r * 299 + g * 587 + b * 114) / 1000 > 150 ? '#111418' : '#ffffff';
+}
+
+// Zeichnet eine Liste von Formen in einen Kontext. rect = Videobild-Bereich in Pixeln.
+export function drawShapes(ctx, shapes, rect, selectedIndex = -1) {
+  const X = (p) => rect.x + p.x * rect.w;
+  const Y = (p) => rect.y + p.y * rect.h;
+  const k = rect.h / REF_H;
+  shapes.forEach((s, i) => {
+    ctx.save();
+    const lw = Math.max(1, (s.w || 4) * k);
+    ctx.lineWidth = lw;
+    ctx.strokeStyle = s.color;
+    ctx.fillStyle = s.color;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.shadowColor = 'rgba(0,0,0,0.55)';
+    ctx.shadowBlur = 3 * k;
+    if (s.dash) ctx.setLineDash([lw * 2.5, lw * 2]);
+    const [a, b] = s.pts;
+    switch (s.type) {
+      case 'line': {
+        ctx.beginPath(); ctx.moveTo(X(a), Y(a)); ctx.lineTo(X(b), Y(b)); ctx.stroke();
+        break;
+      }
+      case 'arrow': {
+        const x1 = X(a), y1 = Y(a), x2 = X(b), y2 = Y(b);
+        const ang = Math.atan2(y2 - y1, x2 - x1);
+        const head = Math.max(10 * k, lw * 3.2);
+        const bx = x2 - Math.cos(ang) * head * 0.8, by = y2 - Math.sin(ang) * head * 0.8;
+        ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(bx, by); ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.moveTo(x2, y2);
+        ctx.lineTo(x2 - Math.cos(ang - 0.42) * head, y2 - Math.sin(ang - 0.42) * head);
+        ctx.lineTo(x2 - Math.cos(ang + 0.42) * head, y2 - Math.sin(ang + 0.42) * head);
+        ctx.closePath(); ctx.fill();
+        break;
+      }
+      case 'ellipse': {
+        const cx = (X(a) + X(b)) / 2, cy = (Y(a) + Y(b)) / 2;
+        const rx = Math.abs(X(b) - X(a)) / 2, ry = Math.abs(Y(b) - Y(a)) / 2;
+        ctx.beginPath(); ctx.ellipse(cx, cy, Math.max(rx, 1), Math.max(ry, 1), 0, 0, Math.PI * 2); ctx.stroke();
+        break;
+      }
+      case 'rect': {
+        ctx.beginPath(); ctx.rect(Math.min(X(a), X(b)), Math.min(Y(a), Y(b)), Math.abs(X(b) - X(a)), Math.abs(Y(b) - Y(a))); ctx.stroke();
+        break;
+      }
+      case 'free': {
+        ctx.beginPath();
+        s.pts.forEach((p, j) => (j ? ctx.lineTo(X(p), Y(p)) : ctx.moveTo(X(p), Y(p))));
+        ctx.stroke();
+        break;
+      }
+      case 'text': {
+        // Textfeld: mehrzeilig, Stil dark (dunkler Kasten), light (heller Kasten), color (farbiger Kasten), none (nur Schrift)
+        const size = Math.max(10, (s.size || 34) * k);
+        const style = s.style || 'dark';
+        ctx.font = `700 ${size}px "Segoe UI", system-ui, sans-serif`;
+        ctx.textBaseline = 'top';
+        const lines = String(s.text || '').split('\n');
+        const lineH = size * 1.22;
+        const tw = Math.max(...lines.map((l) => ctx.measureText(l).width), size * 0.5);
+        const th = lineH * (lines.length - 1) + size;
+        const pad = size * 0.32;
+        const bar = style === 'none' ? 0 : Math.max(3, size * 0.14);
+        const bx = X(a) - pad - bar, by = Y(a) - pad;
+        const bw = tw + pad * 2 + bar, bh = th + pad * 1.9;
+        ctx.shadowBlur = 0;
+        let textColor = s.color;
+        if (style === 'dark') {
+          ctx.fillStyle = 'rgba(8,10,14,0.78)'; ctx.fillRect(bx, by, bw, bh);
+          ctx.fillStyle = s.color; ctx.fillRect(bx, by, bar, bh);
+          textColor = '#ffffff';
+        } else if (style === 'light') {
+          ctx.fillStyle = 'rgba(255,255,255,0.92)'; ctx.fillRect(bx, by, bw, bh);
+          ctx.fillStyle = s.color; ctx.fillRect(bx, by, bar, bh);
+          textColor = '#111418';
+        } else if (style === 'color') {
+          ctx.fillStyle = hexToRgba(s.color, 0.92); ctx.fillRect(bx, by, bw, bh);
+          textColor = textOnColor(s.color);
+        } else {
+          ctx.lineWidth = Math.max(2, size * 0.12);
+          ctx.strokeStyle = 'rgba(0,0,0,0.85)';
+          lines.forEach((l, j) => ctx.strokeText(l, X(a), Y(a) + j * lineH));
+        }
+        ctx.fillStyle = textColor;
+        lines.forEach((l, j) => ctx.fillText(l, X(a), Y(a) + j * lineH));
+        // Umriss merken (für Auswählen/Verschieben), wird nicht gespeichert
+        Object.defineProperty(s, '_box', {
+          value: { x1: (bx - rect.x) / rect.w, y1: (by - rect.y) / rect.h, x2: (bx + bw - rect.x) / rect.w, y2: (by + bh - rect.y) / rect.h },
+          enumerable: false, configurable: true, writable: true
+        });
+        break;
+      }
+      case 'spot': {
+        // Transparenter Lichtkegel von oben auf den Spieler + Ring am Boden
+        const cx = (X(a) + X(b)) / 2, cy = (Y(a) + Y(b)) / 2;
+        const rx = Math.max(Math.abs(X(b) - X(a)) / 2, 4), ry = Math.max(Math.abs(Y(b) - Y(a)) / 2, 2);
+        const topY = rect.y;
+        const apexHalf = rx * 0.35;
+        ctx.shadowBlur = 0;
+        const g = ctx.createLinearGradient(0, topY, 0, cy);
+        g.addColorStop(0, hexToRgba(s.color, 0.03));
+        g.addColorStop(1, hexToRgba(s.color, 0.28));
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.moveTo(cx - apexHalf, topY);
+        ctx.lineTo(cx + apexHalf, topY);
+        ctx.lineTo(cx + rx, cy);
+        ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI);
+        ctx.lineTo(cx - rx, cy);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = hexToRgba(s.color, 0.22);
+        ctx.beginPath(); ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.lineWidth = Math.max(1.5, lw * 0.8);
+        ctx.strokeStyle = hexToRgba(s.color, 0.95);
+        ctx.beginPath(); ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2); ctx.stroke();
+        break;
+      }
+    }
+    ctx.restore();
+    if (i === selectedIndex) {
+      const bb = shapeBox(s, ctx);
+      ctx.save();
+      ctx.strokeStyle = '#ffffff';
+      ctx.setLineDash([5, 4]);
+      ctx.lineWidth = 1;
+      ctx.strokeRect(rect.x + bb.x1 * rect.w - 6, rect.y + bb.y1 * rect.h - 6, (bb.x2 - bb.x1) * rect.w + 12, (bb.y2 - bb.y1) * rect.h + 12);
+      ctx.restore();
+    }
+  });
+}
+
+function shapeBox(s) {
+  let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+  for (const p of s.pts) { x1 = Math.min(x1, p.x); y1 = Math.min(y1, p.y); x2 = Math.max(x2, p.x); y2 = Math.max(y2, p.y); }
+  if (s.type === 'text') {
+    if (s._box) return { ...s._box };
+    const lines = String(s.text || '').split('\n');
+    const f = (s.size || 34) / 34;
+    x2 = x1 + Math.max(0.05, Math.max(...lines.map((l) => l.length)) * 0.018 * f);
+    y2 = y1 + 0.06 * f * lines.length;
+  }
+  if (s.type === 'spot') { y1 = 0; }
+  return { x1, y1, x2, y2 };
+}
+
+export class Drawer {
+  constructor({ canvas, video, onBegin, onChange, requestText }) {
+    this.canvas = canvas;
+    this.video = video;
+    this.ctx = canvas.getContext('2d');
+    this.onBegin = onBegin || (() => {});
+    this.onChange = onChange || (() => {});
+    this.requestText = requestText;
+    this.tool = 'none';
+    this.color = '#ff7a1a';
+    this.width = 5;
+    this.dash = false;
+    this.shapes = [];
+    this.visible = true;
+    this.selected = -1;
+    this.drag = null;
+    this._bind();
+    new ResizeObserver(() => this.resize()).observe(canvas.parentElement);
+    this.resize();
+  }
+
+  resize() {
+    const box = this.canvas.parentElement.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    this.canvas.width = Math.max(1, Math.round(box.width * dpr));
+    this.canvas.height = Math.max(1, Math.round(box.height * dpr));
+    this.canvas.style.width = box.width + 'px';
+    this.canvas.style.height = box.height + 'px';
+    this.render();
+  }
+
+  rect() {
+    const box = this.canvas.parentElement.getBoundingClientRect();
+    return videoRect(this.video, box.width, box.height);
+  }
+
+  setTool(t) {
+    this.tool = t;
+    this.selected = -1;
+    this.canvas.style.pointerEvents = t === 'none' ? 'none' : 'auto';
+    this.canvas.style.cursor = t === 'select' ? 'default' : t === 'text' ? 'text' : 'crosshair';
+    this.render();
+  }
+
+  setShapes(shapes, visible = true) {
+    this.shapes = shapes || [];
+    this.visible = visible;
+    if (this.selected >= this.shapes.length) this.selected = -1;
+    this.render();
+  }
+
+  render() {
+    const dpr = window.devicePixelRatio || 1;
+    const c = this.ctx;
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    if (!this.visible || !this.video.videoWidth) return;
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    drawShapes(c, this.shapes, this.rect(), this.tool === 'select' ? this.selected : -1);
+  }
+
+  _pt(e) {
+    const box = this.canvas.getBoundingClientRect();
+    const r = this.rect();
+    return { x: (e.clientX - box.left - r.x) / r.w, y: (e.clientY - box.top - r.y) / r.h };
+  }
+
+  _hit(p) {
+    for (let i = this.shapes.length - 1; i >= 0; i--) {
+      const bb = shapeBox(this.shapes[i]);
+      const tol = 0.02;
+      if (p.x >= bb.x1 - tol && p.x <= bb.x2 + tol && p.y >= bb.y1 - tol && p.y <= bb.y2 + tol) return i;
+    }
+    return -1;
+  }
+
+  _bind() {
+    const cv = this.canvas;
+    cv.addEventListener('pointerdown', async (e) => {
+      if (this.tool === 'none' || e.button !== 0) return;
+      if (!this.video.videoWidth) return;
+      const p = this._pt(e);
+      if (this.tool === 'select') {
+        this.selected = this._hit(p);
+        if (this.selected >= 0) {
+          this.drag = { mode: 'move', last: p };
+          cv.setPointerCapture(e.pointerId);
+        }
+        this.render();
+        return;
+      }
+      this.onBegin();
+      if (!this.visible) { this.visible = true; }
+      if (this.tool === 'text') {
+        // Klick auf ein vorhandenes Textfeld = bearbeiten, sonst neues Textfeld
+        const hit = this._hit(p);
+        if (hit >= 0 && this.shapes[hit].type === 'text') { await this.editText(hit); return; }
+        const r = this.requestText ? await this.requestText(this.lastText || null) : null;
+        if (r && r.text) {
+          this.lastText = { size: r.size, style: r.style };
+          this.shapes.push({ type: 'text', pts: [p], color: this.color, size: r.size, style: r.style, text: r.text });
+          this.render();
+          this.onChange();
+        }
+        return;
+      }
+      const shape = { type: this.tool, pts: [p, { ...p }], color: this.color, w: this.width, dash: this.dash && ['line', 'arrow', 'free', 'ellipse', 'rect'].includes(this.tool) };
+      if (this.tool === 'free') shape.pts = [p];
+      this.shapes.push(shape);
+      this.drag = { mode: 'draw', shape };
+      cv.setPointerCapture(e.pointerId);
+      this.render();
+    });
+    cv.addEventListener('pointermove', (e) => {
+      if (!this.drag) return;
+      const p = this._pt(e);
+      if (this.drag.mode === 'draw') {
+        const s = this.drag.shape;
+        if (s.type === 'free') {
+          const last = s.pts[s.pts.length - 1];
+          if (Math.hypot(p.x - last.x, p.y - last.y) > 0.002) s.pts.push(p);
+        } else {
+          if (e.shiftKey && (s.type === 'line' || s.type === 'arrow')) {
+            const a = s.pts[0];
+            if (Math.abs(p.x - a.x) > Math.abs(p.y - a.y)) p.y = a.y; else p.x = a.x;
+          }
+          s.pts[1] = p;
+        }
+      } else if (this.drag.mode === 'move' && this.selected >= 0) {
+        const dx = p.x - this.drag.last.x, dy = p.y - this.drag.last.y;
+        this.shapes[this.selected].pts.forEach((q) => { q.x += dx; q.y += dy; });
+        this.drag.last = p;
+      }
+      this.render();
+    });
+    const end = () => {
+      if (!this.drag) return;
+      const d = this.drag;
+      this.drag = null;
+      if (d.mode === 'draw') {
+        const s = d.shape;
+        const tiny = s.type === 'free' ? s.pts.length < 2 : Math.hypot(s.pts[1].x - s.pts[0].x, s.pts[1].y - s.pts[0].y) < 0.006;
+        if (tiny) this.shapes.pop();
+      }
+      this.render();
+      this.onChange();
+    };
+    cv.addEventListener('pointerup', end);
+    cv.addEventListener('pointercancel', end);
+    // Doppelklick auf ein Textfeld (Auswahl-Werkzeug) = Text bearbeiten
+    cv.addEventListener('dblclick', async (e) => {
+      if (this.tool !== 'select') return;
+      const i = this._hit(this._pt(e));
+      if (i >= 0 && this.shapes[i].type === 'text') { this.onBegin(); await this.editText(i); }
+    });
+  }
+
+  async editText(i) {
+    const s = this.shapes[i];
+    if (!s || !this.requestText) return;
+    const r = await this.requestText({ text: s.text, size: s.size || 34, style: s.style || 'dark', edit: true });
+    if (!r) return;
+    if (r.delete || !r.text) this.shapes.splice(i, 1);
+    else Object.assign(s, { text: r.text, size: r.size, style: r.style });
+    this.selected = -1;
+    this.render();
+    this.onChange();
+  }
+
+  undo() {
+    if (!this.shapes.length) return;
+    this.shapes.pop();
+    this.selected = -1;
+    this.render();
+    this.onChange();
+  }
+
+  deleteSelected() {
+    if (this.selected < 0) return false;
+    this.shapes.splice(this.selected, 1);
+    this.selected = -1;
+    this.render();
+    this.onChange();
+    return true;
+  }
+
+  clear() {
+    this.shapes.length = 0;
+    this.selected = -1;
+    this.render();
+    this.onChange();
+  }
+
+  // Standbild mit Zeichnung in Originalgröße
+  snapshot() {
+    const v = this.video;
+    const c = document.createElement('canvas');
+    c.width = v.videoWidth; c.height = v.videoHeight;
+    const ctx = c.getContext('2d');
+    ctx.drawImage(v, 0, 0, c.width, c.height);
+    drawShapes(ctx, this.shapes, { x: 0, y: 0, w: c.width, h: c.height });
+    return c.toDataURL('image/png');
+  }
+}

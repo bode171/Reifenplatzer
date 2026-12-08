@@ -1,0 +1,60 @@
+/* TAGGO Web – Ergänzungen für Tablet und Handy (Touch). Das Aussehen kommt aus src/styles.css. */
+html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
+body.web { -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent;
+  padding: env(safe-area-inset-top, 0) env(safe-area-inset-right, 0) env(safe-area-inset-bottom, 0) env(safe-area-inset-left, 0); box-sizing: border-box; }
+canvas { touch-action: none; }
+.stage, .stage video { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+button, .tag-btn, .clip-row, .pres-clip { touch-action: manipulation; }
+body.web #btnConvert { display: none !important; }
+
+/* größere Ziele für Finger */
+@media (pointer: coarse) {
+  .ctl { min-width: 42px; height: 40px; }
+  .btn { min-height: 38px; }
+  .btn.small { min-height: 34px; }
+  .clip-row { padding-top: 9px; padding-bottom: 9px; }
+  .pres-clip { padding-top: 12px; padding-bottom: 12px; }
+  select, input[type=text], input[type=number], textarea { font-size: 16px; }
+  .tool-btn, .tools button { min-width: 40px; min-height: 40px; }
+}
+
+/* Tablet quer (z. B. iPad 1180×820 oder 1024×768) */
+@media (max-width: 1280px) {
+  .sidebar { width: 330px; }
+  .pres-side { width: 310px; }
+  .project-btn { max-width: 220px; }
+  .stats-body { grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); }
+}
+@media (max-width: 1100px) {
+  .sidebar { width: 300px; }
+  .tag-grid { grid-template-columns: repeat(2, 1fr); }
+  .modal { min-width: 0; width: min(560px, 94vw); }
+  .help-grid { grid-template-columns: 120px 1fr; }
+  .controls, .pres-controls { flex-wrap: wrap; row-gap: 6px; }
+  .time { white-space: nowrap; font-size: 13px; padding: 0 6px; }
+  .tabs button { white-space: nowrap; padding: 8px 10px; }
+}
+
+/* Tablet hochkant / Handy: Video oben, Buttons und Clips darunter */
+@media (max-width: 900px) and (orientation: portrait) {
+  #view-analyse { flex-direction: column; }
+  #view-analyse .analyse-main { flex: 1 1 56%; min-height: 0; }
+  #view-analyse .sidebar { width: auto; flex: 1 1 44%; min-height: 0; border-left: none; border-top: 1px solid var(--line); overflow-y: auto; }
+  .tag-grid { grid-template-columns: repeat(3, 1fr); }
+  #view-present { flex-direction: column-reverse; }
+  .pres-side { width: auto; flex: 0 0 38%; border-right: none; border-top: 1px solid var(--line); }
+  .compare-panes { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; }
+  .pe-row { grid-template-columns: 26px 1fr 46px 56px; }
+}
+@media (max-width: 600px) {
+  .topbar { flex-wrap: wrap; row-gap: 4px; height: auto; }
+  .modal { padding: 14px; }
+  .toast { max-width: 92vw; }
+}
+
+/* Dialoge der Web-Brücke (Bestätigen, Export starten) */
+.web-dlg { position: fixed; inset: 0; z-index: 90; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; padding: 16px; }
+.web-dlg-box { background: var(--bg2); color: var(--text); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; width: min(480px, 94vw); box-shadow: 0 20px 60px rgba(0,0,0,.6); }
+.web-dlg-box h2 { margin: 0 0 8px; font-size: 18px; }
+.web-dlg-box .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
+#progress .web-cancel { margin-left: 10px; }

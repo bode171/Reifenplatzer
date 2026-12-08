@@ -9,6 +9,7 @@ import { initPanelEditor } from './panels.js';
 import { initPresent } from './present.js';
 
 const api = window.rp;
+const WEB = !!api.web; // true = läuft als Web-App (iPad/Android), nicht als Windows-Programm
 const video = $('#video');
 
 // ------------------------------------------------------------------ Zustand
@@ -289,7 +290,7 @@ async function loadVideo(id) {
   S.missing = !(await api.exists(v.path));
   if (S.missing) {
     video.removeAttribute('src'); video.load();
-    showStageMsg(`Das Video <b>${esc(v.name)}</b> wurde nicht gefunden.<br><span class="muted small">${esc(v.path)}</span><br><br>Bitte über <b>„Video suchen …“</b> die Datei neu zuordnen.`);
+    showStageMsg(`Das Video <b>${esc(v.name)}</b> wurde nicht gefunden.<br><span class="muted small">${WEB ? 'Es ist auf diesem Gerät nicht gespeichert.' : esc(v.path)}</span><br><br>Bitte über <b>„Video suchen …“</b> die Datei neu zuordnen.`);
     $('#btnRelink').classList.remove('hidden');
     renderVideoInfo();
     return false;
@@ -907,7 +908,7 @@ async function doExport(kind) {
   }
   if (kind === 'pdf') {
     const r = await api.savePdf({ defaultName: S.project.name + ' Bericht', html: buildReportHtml(ctx, evs, ''), landscape: false });
-    if (r) toast('PDF gespeichert.');
+    if (r) toast(WEB ? 'Bericht gespeichert – öffnen und über „Drucken“ als PDF sichern.' : 'PDF gespeichert.', 5000);
     return;
   }
   const drawCount = evs.reduce((n, e) => n + annsFor(e.videoId).filter((a) => a.t >= e.start && a.t < e.end).length, 0);
@@ -935,7 +936,8 @@ async function doExport(kind) {
   if (kind === 'video' && total > 1800 && !(await confirmBox(`Die Playlist ist ${fmtTime(total, false)} lang.`, 'Das Erstellen kann einige Minuten dauern. Fortfahren?', 'Erstellen'))) return;
   try {
     const out = await api.exportClips({ clips, mode: kind === 'folder' ? 'folder' : 'single', defaultName: S.project.name + ' Playlist' });
-    if (out) {
+    if (out && WEB) toast(`Fertig: ${clips.length} Clip(s) exportiert.`, 5000);
+    else if (out) {
       toast(`Fertig: ${clips.length} Clip(s) exportiert. <button class="btn small" id="revealBtn">Im Ordner zeigen</button>`, 6000);
       const rb = $('#revealBtn');
       if (rb) rb.addEventListener('click', () => api.reveal(out));
@@ -1203,11 +1205,11 @@ $('#btnHelp').addEventListener('click', async () => {
     el('h2', { text: 'TAGGO – Hilfe' }),
     el('p', { class: 'muted', html: 'So geht’s: <b>Projekt</b> anlegen → <b>Video hinzufügen</b> → beim Abspielen auf die <b>Tag-Buttons</b> klicken. Jeder Klick erzeugt einen Clip (Zeit davor/danach je Button einstellbar). Danach Zusätze wie Spieler oder Bewertung anklicken. Zum Zeichnen das Video anhalten und links ein Werkzeug wählen. Zeichnungen werden an dieser Stelle gespeichert und beim Abspielen gezeigt.' }),
     el('div', { class: 'help-grid' }, rows.flatMap(([k, d]) => [el('div', {}, [el('kbd', { text: k })]), el('div', { text: d })])),
-    el('p', { class: 'muted small', html: `Version ${esc(info.version)} · ffmpeg ${info.ffmpeg ? 'bereit' : '<b style="color:#ff8a80">fehlt</b>'} · Daten: ${esc(info.dataDir)}` }),
+    el('p', { class: 'muted small', html: WEB ? `Web-App ${esc(info.version)} · Daten im Browser dieses Geräts – zur Sicherung Projekte über „Projekt → Export“ speichern.` : `Version ${esc(info.version)} · ffmpeg ${info.ffmpeg ? 'bereit' : '<b style="color:#ff8a80">fehlt</b>'} · Daten: ${esc(info.dataDir)}` }),
     el('div', { class: 'actions' }, [
-      el('button', { class: 'btn', text: 'Datenordner öffnen', onclick: () => api.openDataDir() }),
+      WEB ? null : el('button', { class: 'btn', text: 'Datenordner öffnen', onclick: () => api.openDataDir() }),
       el('button', { class: 'btn primary', text: 'Schließen', onclick: closeModal })
-    ])
+    ].filter(Boolean))
   ]), { wide: true });
 });
 
@@ -1235,18 +1237,19 @@ async function showSettings() {
       el('div', { class: 'theme-pick' }, [pick('dark', 'tp-dark', '🌙 Dunkel'), pick('light', 'tp-light', '☀ Hell')])
     ]),
     el('p', { class: 'muted small', text: 'Dunkel schont die Augen in dunklen Räumen, Hell ist besser bei Tageslicht und auf dem Beamer. Das Video selbst bleibt immer auf schwarzem Grund.' }),
-    el('div', { class: 'set-row' }, [
-      el('span', { text: 'Lizenz' }),
-      el('div', {}, [
-        el('div', { style: { fontWeight: '600' }, text: lic.ok ? `${lic.name || '–'}` : 'keine gültige Lizenz' }),
-        el('div', { class: 'muted small', text: lic.ok ? `gültig bis ${fmtD(lic.expires)} (noch ${lic.daysLeft} Tage)` : '' })
-      ])
-    ]),
+    WEB ? el('p', { class: 'muted small', text: 'Web-App: Projekte, Panels und Videos werden im Browser dieses Geräts gespeichert. Zur Sicherung oder für den PC ein Projekt über „Projekt → Export“ speichern.' })
+      : el('div', { class: 'set-row' }, [
+        el('span', { text: 'Lizenz' }),
+        el('div', {}, [
+          el('div', { style: { fontWeight: '600' }, text: lic.ok ? `${lic.name || '–'}` : 'keine gültige Lizenz' }),
+          el('div', { class: 'muted small', text: lic.ok ? `gültig bis ${fmtD(lic.expires)} (noch ${lic.daysLeft} Tage)` : '' })
+        ])
+      ]),
     el('div', { class: 'actions' }, [
-      el('button', { class: 'btn', text: 'Lizenz-Key ändern …', onclick: async () => { closeModal(); await saveProject.flush(); api.licenseChange(); } }),
-      el('button', { class: 'btn', text: 'Datenordner öffnen', onclick: () => api.openDataDir() }),
+      WEB ? null : el('button', { class: 'btn', text: 'Lizenz-Key ändern …', onclick: async () => { closeModal(); await saveProject.flush(); api.licenseChange(); } }),
+      WEB ? null : el('button', { class: 'btn', text: 'Datenordner öffnen', onclick: () => api.openDataDir() }),
       el('button', { class: 'btn primary', text: 'Schließen', onclick: closeModal })
-    ])
+    ].filter(Boolean))
   ]);
   openModal(box);
 }
@@ -1254,6 +1257,13 @@ $('#btnSettings').addEventListener('click', showSettings);
 
 // ------------------------------------------------------------------ Start
 async function start() {
+  if (WEB) {
+    document.body.classList.add('web');
+    window.__taggoToast = (t) => toast(esc(t), 6000);
+    const pdf = $('#exportMenu [data-exp="pdf"]'); if (pdf) pdf.textContent = 'Bericht zum Drucken / als PDF';
+    if ($('#statsPdf')) $('#statsPdf').textContent = 'Bericht (Drucken/PDF)';
+    $('#btnSettings').title = 'Einstellungen (Hell/Dunkel)';
+  }
   S.settings = (await api.loadSettings()) || {};
   applyTheme();
   S.holdDraw = S.settings.holdDraw !== false;
