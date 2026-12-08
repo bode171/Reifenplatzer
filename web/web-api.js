@@ -238,10 +238,13 @@
     if (mime === null || !cv.captureStream) throw new Error('Dieser Browser kann keine Videos erstellen.');
     var plans = clips.map(planClip);
     var total = plans.reduce(function (s, p) { return s + p.reduce(function (a, st) { return a + st.dur; }, 0); }, 0) || 1, doneDur = 0;
-    function frame(img) {
+    function frame(img, clip) {
       g.fillStyle = '#000'; g.fillRect(0, 0, XW, XH);
       var w = v.videoWidth || 16, h = v.videoHeight || 9, k = Math.min(XW / w, XH / h);
-      try { g.drawImage(v, (XW - w * k) / 2, (XH - h * k) / 2, w * k, h * k); } catch (e) {}
+      var rect = { x: (XW - w * k) / 2, y: (XH - h * k) / 2, w: w * k, h: h * k };
+      try { g.drawImage(v, rect.x, rect.y, rect.w, rect.h); } catch (e) {}
+      // Laufwege (Follow) im laufenden Video
+      if (clip && clip.drawTracks) { try { clip.drawTracks(g, v.currentTime, rect); } catch (e) {} }
       if (img) g.drawImage(img, 0, 0, XW, XH);
     }
     var outs = [], rec = null;
@@ -255,12 +258,13 @@
         if (cancel.on) break;
         var s = steps[k], img = await loadImg(s.overlay);
         if (s.kind === 'video') {
-          await seek(v, s.start); frame(img); rec.resume();
+          await seek(v, s.start); frame(img, c); rec.resume();
           try { await v.play(); } catch (e) { v.muted = true; await v.play(); }
           await new Promise(function (res) {
             (function loop() {
               if (cancel.on || v.ended || v.currentTime >= s.end - 0.02) { res(); return; }
-              frame(img); onProg((doneDur + Math.max(0, v.currentTime - s.start)) / total, i);
+              if (v.paused) v.play().catch(function () {}); // falls etwas die Wiedergabe angehalten hat
+              frame(img, c); onProg((doneDur + Math.max(0, v.currentTime - s.start)) / total, i);
               requestAnimationFrame(loop);
             })();
           });
@@ -319,7 +323,11 @@
       ['Export starten', 'Abbrechen']);
     if (go.index !== 0) return null;
     // im Antippen starten (wichtig für iPad: Ton und Wiedergabe sind sonst gesperrt)
-    try { if (actx && actx.state === 'suspended') actx.resume(); var pp = v.play(); if (pp && pp.then) pp.then(function () { v.pause(); }, function () {}); } catch (e) {}
+    // (das kurze Anspielen darf die eigentliche Aufnahme später nicht wieder anhalten)
+    var started = false, prime = null;
+    try { if (actx && actx.state === 'suspended') actx.resume(); var pp = v.play(); if (pp && pp.then) prime = pp.then(function () { if (!started) v.pause(); }, function () {}); } catch (e) {}
+    if (prime) await Promise.race([prime, new Promise(function (r) { setTimeout(r, 1500); })]);
+    started = true;
     var cancel = { on: false };
     var stopBtn = document.createElement('button'); stopBtn.className = 'btn web-cancel'; stopBtn.textContent = 'Export abbrechen';
     stopBtn.addEventListener('click', function () { cancel.on = true; });

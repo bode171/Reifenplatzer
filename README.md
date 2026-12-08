@@ -59,6 +59,14 @@ Geht sie verloren, können keine neuen Keys mehr erstellt werden.
   Optional wird der **Clip-Titel** (Tag + Zusätze) oben links eingeblendet.
 - **Textfelder:** Werkzeug **T** wählen und ins Video klicken. Text eingeben (Umschalt + Enter = neue Zeile), Größe und Stil wählen (dunkler, heller oder farbiger Kasten, nur Schrift).
   Auf ein vorhandenes Textfeld klicken (oder mit ⬚ doppelklicken) = bearbeiten oder löschen.
+- **Follow (⌖, Laufweg):** Video anhalten, Werkzeug ⌖ wählen und den Spieler antippen (oder einen Rahmen um ihn ziehen), Namen wählen.
+  TAGGO verfolgt den Spieler, während das Video langsam läuft, und zeichnet seinen Laufweg mit (ganzer Weg oder kurzer Schweif).
+  Liegt das Fadenkreuz daneben: einfach auf den Spieler tippen. Verliert TAGGO den Spieler, hält das Video an. **Fertig** oder Esc beendet.
+  Schwenkt die Kamera, wird das ausgeglichen, damit die Spur auf dem Eis bleibt (bei fester Kamera im Dialog ausschalten).
+  Ein vorhandenes Kreuz antippen = ab dieser Stelle neu verfolgen. Laufwege sind auch in Präsentation und Video-Export zu sehen.
+- **Rücksprung-Marker (↩):** Wer beim Taggen zwischendurch einen Clip anschaut, landet mit **R** oder dem grünen Knopf **↩ 25:43** wieder an der Stelle, wo er war.
+  TAGGO merkt sich die Stelle automatisch, sobald ein Clip angeklickt wird. Mit 📍 (Umschalt + R) lässt sich der Marker auch selbst setzen.
+  Der Marker ist in der Zeitleiste grün zu sehen und bleibt im Projekt gespeichert.
 - **Präsentation:** erst in der Analyse taggen und zeichnen, dann im Reiter **Präsentation** zeigen. Links stehen alle Clips gut lesbar nach Tags geordnet, rechts läuft das Video so groß wie möglich.
   Klick auf einen Clip = abspielen, ▶︎ neben einem Tag = alle Clips dieses Tags, ↑/↓ = Clip wechseln, **F** = Vollbild, **B** = Liste ein/aus.
 - **Vergleich:** zwei Videos oder Clips nebeneinander oder übereinander. **▶︎ Beide starten** startet beide Videos im selben Moment, **⟲ Startpunkte** setzt beide auf ihren Startpunkt zurück. Bildgenau weiterschalten, synchron oder einzeln.
@@ -81,6 +89,8 @@ Geht sie verloren, können keine neuen Keys mehr erstellt werden.
 | I / O | Clip-Start / -Ende auf aktuelle Stelle |
 | Entf | markierten Clip löschen |
 | Strg + Z | rückgängig |
+| R | zurück zum Rücksprung-Marker (wo du zuletzt warst) |
+| Umschalt + R | Rücksprung-Marker hier setzen |
 | L / M | Schleife / Ton |
 | F11 | Vollbild |
 

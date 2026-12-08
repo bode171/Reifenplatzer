@@ -359,8 +359,12 @@ function videoSegmentArgs(seg, out) {
   let aMap = '0:a:0';
   if (!seg.hasAudio) { args.push(...SILENCE); aMap = `${idx}:a:0`; idx++; }
   let fc = `[0:v:0]${VF_BASE},fps=${OUT_FPS}`;
-  if (seg.overlay) { args.push('-i', seg.overlay); fc += `[b];[b][${idx}:v]overlay=0:0,format=yuv420p[v]`; }
-  else fc += ',format=yuv420p[v]';
+  // Ebenen: Laufwege (Bildfolge), dann Titel/Zeichnung (PNG)
+  const layers = [];
+  if (seg.seq) { args.push('-framerate', String(OUT_FPS), '-start_number', '0', '-i', seg.seq); layers.push(idx); idx++; }
+  if (seg.overlay) { args.push('-i', seg.overlay); layers.push(idx); idx++; }
+  if (!layers.length) fc += ',format=yuv420p[v]';
+  layers.forEach((L, n) => { fc += `[b${n}];[b${n}][${L}:v]overlay=0:0${n === layers.length - 1 ? ',format=yuv420p[v]' : ''}`; });
   args.push('-t', dur.toFixed(3), '-filter_complex', fc, '-map', '[v]', '-map', aMap, ...ENC, out);
   return { args, dur };
 }
@@ -407,6 +411,30 @@ function planClip(clip, i, tmpDir) {
   return steps;
 }
 
+// Laufwege eines Clips als Bildfolge für einen Videoabschnitt schreiben (fehlende Bilder = durchsichtig)
+function trackSeq(clip, s, i, k, tmpDir) {
+  const tf = clip.trackFrames;
+  if (!tf || !tf.length || !clip.trackBlank) return null;
+  if (!tf.some((f) => f.t >= s.start - 0.02 && f.t <= s.end + 0.02)) return null;
+  const n = Math.max(1, Math.round((s.end - s.start) * OUT_FPS));
+  const dir = path.join(tmpDir, `spur_${i}_${k}`);
+  fs.mkdirSync(dir, { recursive: true });
+  const blank = Buffer.from(clip.trackBlank.split(',')[1], 'base64');
+  const bufs = new Map();
+  let j = 0;
+  for (let f = 0; f < n; f++) {
+    const t = s.start + f / OUT_FPS;
+    while (j + 1 < tf.length && Math.abs(tf[j + 1].t - t) <= Math.abs(tf[j].t - t)) j++;
+    let buf = blank;
+    if (Math.abs(tf[j].t - t) <= 0.6 / OUT_FPS) {
+      buf = bufs.get(j);
+      if (!buf) { buf = Buffer.from(tf[j].png.split(',')[1], 'base64'); bufs.set(j, buf); }
+    }
+    fs.writeFileSync(path.join(dir, `f_${String(f).padStart(5, '0')}.png`), buf);
+  }
+  return path.join(dir, 'f_%05d.png');
+}
+
 async function renderClip(clip, i, steps, outFile, tmpDir, progress) {
   const parts = [];
   for (let k = 0; k < steps.length; k++) {
@@ -414,7 +442,8 @@ async function renderClip(clip, i, steps, outFile, tmpDir, progress) {
     const out = steps.length === 1 ? outFile : path.join(tmpDir, `teil_${i}_${k}.mp4`);
     let res;
     if (s.kind === 'video') {
-      const { args } = videoSegmentArgs({ path: clip.path, hasAudio: clip.hasAudio, start: s.start, end: s.end, overlay: s.overlay }, out);
+      const seq = trackSeq(clip, s, i, k, tmpDir);
+      const { args } = videoSegmentArgs({ path: clip.path, hasAudio: clip.hasAudio, start: s.start, end: s.end, overlay: s.overlay, seq }, out);
       res = await runFfmpeg(args, { duration: s.dur, onProgress: (v) => progress(v * s.dur) });
     } else {
       const frame = path.join(tmpDir, `bild_${i}_${k}.png`);

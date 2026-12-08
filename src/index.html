@@ -54,6 +54,7 @@
             <button data-tool="rect" title="Rechteck">▭</button>
             <button data-tool="spot" title="Spotlight-Kegel auf Spieler">✦</button>
             <button data-tool="text" title="Textfeld (Klick ins Video = neu, Klick auf ein Textfeld = bearbeiten)">T</button>
+            <button data-tool="follow" class="follow-tool" title="Follow: Spieler antippen – TAGGO verfolgt ihn und zeichnet seinen Laufweg">⌖</button>
             <div class="sep"></div>
             <div class="swatches" id="swatches"></div>
             <select id="drawWidth" title="Strichstärke">
@@ -70,7 +71,9 @@
           </div>
           <div class="stage" id="stage">
             <video id="video" preload="auto" crossorigin="anonymous"></video>
+            <canvas id="trackCanvas"></canvas>
             <canvas id="drawCanvas"></canvas>
+            <div class="follow-bar hidden" id="followBar"></div>
             <div class="stage-empty" id="stageEmpty">
               <div class="big">🎬</div>
               <div>Noch kein Video im Projekt.</div>
@@ -89,6 +92,8 @@
           <button id="btnNextFrame" class="ctl" title="1 Bild vor (→)">|▶︎</button>
           <button id="btnFwd5" class="ctl" title="5 s vor (Umschalt+→)">⏩</button>
           <span class="time" id="timeLabel">00:00.00 / 00:00.00</span>
+          <button id="btnResume" class="ctl resume hidden" title="Zurück zur Stelle, an der du zuletzt warst (R)">↩</button>
+          <button id="btnMarkHere" class="ctl" title="Rücksprung-Marker hier setzen (Umschalt + R)">📍</button>
           <label class="speed" title="Geschwindigkeit ( [ und ] )">
             Tempo
             <select id="speedSelect">

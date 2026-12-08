@@ -151,6 +151,21 @@ export class Timeline {
         c.beginPath(); c.moveTo(x, RULER_H - 9); c.lineTo(x + 5, RULER_H - 4); c.lineTo(x, RULER_H + 1); c.lineTo(x - 5, RULER_H - 4); c.closePath(); c.fill();
       }
 
+      // Rücksprung-Marker (grün, „↩“)
+      const rs = this.o.getResume ? this.o.getResume() : null;
+      if (rs !== null && rs >= r.start && rs <= r.end) {
+        const x = Math.round(this.xOf(rs, W)) + 0.5;
+        c.save();
+        c.strokeStyle = '#2ecc71'; c.lineWidth = 2; c.setLineDash([4, 3]);
+        c.beginPath(); c.moveTo(x, RULER_H); c.lineTo(x, H); c.stroke();
+        c.setLineDash([]);
+        c.fillStyle = '#2ecc71';
+        c.fillRect(x, 1, 18, RULER_H - 4);
+        c.fillStyle = '#ffffff'; c.font = 'bold 11px "Segoe UI", system-ui, sans-serif';
+        c.fillText('↩', x + 4, RULER_H / 2 - 1);
+        c.restore();
+      }
+
       // Abspielkopf
       const t = this.o.getTime();
       if (t >= r.start && t <= r.end) {

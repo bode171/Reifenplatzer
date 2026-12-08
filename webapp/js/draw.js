@@ -170,7 +170,8 @@ function shapeBox(s) {
 }
 
 export class Drawer {
-  constructor({ canvas, video, onBegin, onChange, requestText }) {
+  constructor({ canvas, video, onBegin, onChange, requestText, onFollow }) {
+    this.onFollow = onFollow || null;
     this.canvas = canvas;
     this.video = video;
     this.ctx = canvas.getContext('2d');
@@ -210,6 +211,7 @@ export class Drawer {
     this.selected = -1;
     this.canvas.style.pointerEvents = t === 'none' ? 'none' : 'auto';
     this.canvas.style.cursor = t === 'select' ? 'default' : t === 'text' ? 'text' : 'crosshair';
+    this.drag = null;
     this.render();
   }
 
@@ -225,9 +227,17 @@ export class Drawer {
     const c = this.ctx;
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.clearRect(0, 0, this.canvas.width, this.canvas.height);
-    if (!this.visible || !this.video.videoWidth) return;
+    if ((!this.visible && !(this.drag && this.drag.mode === 'follow')) || !this.video.videoWidth) return;
     c.setTransform(dpr, 0, 0, dpr, 0, 0);
     drawShapes(c, this.shapes, this.rect(), this.tool === 'select' ? this.selected : -1);
+    // Rahmen beim Aufziehen mit dem Follow-Werkzeug
+    if (this.drag && this.drag.mode === 'follow') {
+      const r = this.rect(), a = this.drag.a, b = this.drag.b;
+      c.save();
+      c.strokeStyle = '#ffffff'; c.lineWidth = 1.5; c.setLineDash([6, 4]);
+      c.strokeRect(r.x + Math.min(a.x, b.x) * r.w, r.y + Math.min(a.y, b.y) * r.h, Math.abs(b.x - a.x) * r.w, Math.abs(b.y - a.y) * r.h);
+      c.restore();
+    }
   }
 
   _pt(e) {
@@ -251,6 +261,11 @@ export class Drawer {
       if (this.tool === 'none' || e.button !== 0) return;
       if (!this.video.videoWidth) return;
       const p = this._pt(e);
+      if (this.tool === 'follow') {
+        this.drag = { mode: 'follow', a: p, b: { ...p } };
+        cv.setPointerCapture(e.pointerId);
+        return;
+      }
       if (this.tool === 'select') {
         this.selected = this._hit(p);
         if (this.selected >= 0) {
@@ -285,6 +300,7 @@ export class Drawer {
     cv.addEventListener('pointermove', (e) => {
       if (!this.drag) return;
       const p = this._pt(e);
+      if (this.drag.mode === 'follow') { this.drag.b = p; this.render(); return; }
       if (this.drag.mode === 'draw') {
         const s = this.drag.shape;
         if (s.type === 'free') {
@@ -308,6 +324,15 @@ export class Drawer {
       if (!this.drag) return;
       const d = this.drag;
       this.drag = null;
+      if (d.mode === 'follow') {
+        this.render();
+        const w = Math.abs(d.b.x - d.a.x), h = Math.abs(d.b.y - d.a.y);
+        // Rahmen gezogen = Größe des Spielers, sonst nur angetippt
+        const box = w > 0.012 && h > 0.02 ? { w, h } : null;
+        const p = box ? { x: (d.a.x + d.b.x) / 2, y: (d.a.y + d.b.y) / 2 } : d.a;
+        if (this.onFollow) this.onFollow(p, box);
+        return;
+      }
       if (d.mode === 'draw') {
         const s = d.shape;
         const tiny = s.type === 'free' ? s.pts.length < 2 : Math.hypot(s.pts[1].x - s.pts[0].x, s.pts[1].y - s.pts[0].y) < 0.006;

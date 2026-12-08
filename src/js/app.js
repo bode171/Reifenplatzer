@@ -1,7 +1,8 @@
 // TAGGO – Hauptlogik der Oberfläche
 import { $, $$, uid, esc, fmtTime, fmtDur, debounce, clamp, el, textOn, PALETTE, keyLabel, deepClone } from './util.js';
 import { defaultPanels } from './defaults.js';
-import { Drawer, drawShapes } from './draw.js';
+import { Drawer, drawShapes, videoRect } from './draw.js';
+import { Tracker, drawTracks, trackVisible, trackAt, hitTrack, trimTrack, trackEnd } from './follow.js';
 import { Timeline } from './timeline.js';
 import { initCompare } from './compare.js';
 import { initStats, buildCsv, buildReportHtml } from './stats.js';
@@ -100,15 +101,18 @@ window.addEventListener('beforeunload', () => { saveProject.flush(); });
 
 function pushUndo() {
   if (!S.project) return;
-  S.undo.push(JSON.stringify({ events: S.project.events, annotations: S.project.annotations }));
+  S.undo.push(JSON.stringify({ events: S.project.events, annotations: S.project.annotations, tracks: S.project.tracks }));
   if (S.undo.length > 40) S.undo.shift();
 }
 function doUndo() {
   const last = S.undo.pop();
   if (!last) { toast('Nichts zum Rückgängigmachen'); return; }
   const d = JSON.parse(last);
+  finishFollow();
   S.project.events = d.events;
   S.project.annotations = d.annotations;
+  if (d.tracks) S.project.tracks = d.tracks;
+  renderTracks(true);
   S.running = {};
   if (!evById(S.selectedId)) S.selectedId = null;
   S.currentAnn = null; lastShowKey = '';
@@ -147,21 +151,24 @@ function normalizeProject(p) {
   p.videos = p.videos || [];
   p.events = p.events || [];
   p.annotations = p.annotations || [];
+  p.tracks = p.tracks || [];
   if (!p.panelId || !S.panels.some((x) => x.id === p.panelId)) p.panelId = S.panels[0]?.id;
   return p;
 }
 
 function newProjectObj(name) {
-  return { id: uid('pr'), name, created: Date.now(), updated: Date.now(), panelId: S.panels[0]?.id, videos: [], events: [], annotations: [] };
+  return { id: uid('pr'), name, created: Date.now(), updated: Date.now(), panelId: S.panels[0]?.id, videos: [], events: [], annotations: [], tracks: [] };
 }
 
 async function openProject(p) {
+  finishFollow();
   if (S.project) await saveProject.flush();
   S.project = normalizeProject(p);
   S.selectedId = null;
   S.running = {};
   S.undo = [];
   S.playing = null;
+  S.reviewing = !!S.project.resume;
   S.filter = { tag: '', desc: '', video: '', fav: false };
   S.settings.lastProject = p.id;
   saveSettings();
@@ -275,6 +282,7 @@ function waitLoaded() {
 }
 
 async function loadVideo(id) {
+  finishFollow();
   S.videoId = id;
   S.playing = null;
   S.currentAnn = null; lastShowKey = '';
@@ -343,6 +351,7 @@ $('#btnRemoveVideo').addEventListener('click', async () => {
   S.project.videos = S.project.videos.filter((x) => x.id !== v.id);
   S.project.events = S.project.events.filter((x) => x.videoId !== v.id);
   S.project.annotations = S.project.annotations.filter((x) => x.videoId !== v.id);
+  S.project.tracks = S.project.tracks.filter((x) => x.videoId !== v.id);
   S.undo = [];
   saveProject();
   await loadVideo(S.project.videos[0]?.id || null);
@@ -489,7 +498,8 @@ const drawer = new Drawer({
     saveProject();
     timeline.render();
   },
-  requestText: (init) => askTextBox(init)
+  requestText: (init) => askTextBox(init),
+  onFollow: (p, box) => followTap(p, box)
 });
 
 // Eingabefenster für Textfelder im Video (neu oder bearbeiten)
@@ -560,8 +570,10 @@ PALETTE.slice(0, 8).forEach((c, i) => {
 });
 $$('#drawTools [data-tool]').forEach((b) => b.addEventListener('click', () => setTool(b.dataset.tool)));
 function setTool(t) {
+  if (t !== 'follow') finishFollow();
   $$('#drawTools [data-tool]').forEach((x) => x.classList.toggle('active', x.dataset.tool === t));
   drawer.setTool(t);
+  renderFollowBar();
   if (t !== 'none' && t !== 'select') pause();
 }
 $('#drawWidth').addEventListener('change', (e) => { drawer.width = +e.target.value; });
@@ -589,7 +601,306 @@ $('#drawHide').addEventListener('click', (e) => {
   S.drawVisible = !S.drawVisible;
   e.currentTarget.classList.toggle('on', S.drawVisible);
   lastShowKey = '';
+  renderTracks(true);
 });
+
+// ------------------------------------------------------------------ Follow: Laufweg eines Spielers
+const trackCanvas = $('#trackCanvas');
+const tctx = trackCanvas.getContext('2d');
+const F = { running: false, track: null, tracker: null, cb: 0, ms: 0, slowed: false, lost: false, lastBar: '' };
+let trackKey = '';
+const tracksFor = (vid) => (S.project?.tracks || []).filter((t) => t.videoId === vid);
+
+function sizeTrackCanvas() {
+  const box = stage.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  const w = Math.max(1, Math.round(box.width * dpr)), h = Math.max(1, Math.round(box.height * dpr));
+  if (trackCanvas.width !== w || trackCanvas.height !== h) {
+    trackCanvas.width = w; trackCanvas.height = h;
+    trackCanvas.style.width = box.width + 'px'; trackCanvas.style.height = box.height + 'px';
+    trackKey = '';
+  }
+}
+new ResizeObserver(() => { sizeTrackCanvas(); renderTracks(true); }).observe(stage);
+
+function renderTracks(force) {
+  const T = video.currentTime || 0;
+  const list = S.drawVisible && video.videoWidth ? tracksFor(S.videoId) : [];
+  const key = `${T.toFixed(3)}|${list.length}|${F.running ? F.track.pts.length : 0}|${trackCanvas.width}x${trackCanvas.height}`;
+  if (!force && key === trackKey) return;
+  trackKey = key;
+  const dpr = window.devicePixelRatio || 1;
+  tctx.setTransform(1, 0, 0, 1, 0, 0);
+  tctx.clearRect(0, 0, trackCanvas.width, trackCanvas.height);
+  if (!list.length) return;
+  tctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const box = stage.getBoundingClientRect();
+  drawTracks(tctx, list, T, videoRect(video, box.width, box.height), F.running ? F.track.id : null);
+}
+
+async function followTap(p, box) {
+  if (!currentVideo() || !video.videoWidth) return;
+  if (F.running) { correctFollow(p, box); return; }
+  pause();
+  const T = video.currentTime;
+  const hit = hitTrack(tracksFor(S.videoId), T, p);
+  if (hit) { pushUndo(); startFollow(hit, p, box, true); return; }
+  const o = await askFollow();
+  if (!o) return;
+  pushUndo();
+  const tr = { id: uid('f'), videoId: S.videoId, name: o.name, color: drawer.color, style: o.style, cam: o.cam, w: drawer.width, pts: [] };
+  S.project.tracks.push(tr);
+  startFollow(tr, p, box, false);
+}
+
+function startFollow(tr, p, box, cont) {
+  const T = video.currentTime;
+  const cam = cont ? trackAt(tr, T) : null;
+  if (cont) trimTrack(tr, T);
+  if (!F.tracker) F.tracker = new Tracker(video);
+  let pt;
+  try { pt = F.tracker.init(p, box, cam, tr.cam !== false); } catch (e) {
+    console.error(e);
+    if (!tr.pts.length) S.project.tracks = S.project.tracks.filter((x) => x !== tr);
+    toast('Follow ist mit diesem Video leider nicht möglich.');
+    return;
+  }
+  tr.pts.push({ t: T, x: pt.x, y: pt.y, cx: pt.cx, cy: pt.cy });
+  Object.assign(F, { running: true, track: tr, ms: 0, slowed: false, lost: false, catchUp: false, lastBar: '', oldRate: video.playbackRate || 1 });
+  video.playbackRate = Math.min(F.oldRate, 0.5);
+  renderFollowBar();
+  renderTracks(true);
+  if (video.requestVideoFrameCallback) F.cb = video.requestVideoFrameCallback(onFollowFrame);
+  play();
+}
+
+// Korrektur: Spieler neu antippen (auch nach „verloren“)
+function correctFollow(p, box) {
+  const tr = F.track, T = video.currentTime;
+  const cam = trackAt(tr, T) || { cx: 0, cy: 0 };
+  trimTrack(tr, T);
+  const tk = F.tracker;
+  const pt = tk.init(p, box || { w: tk.pw / tk.W, h: tk.ph / tk.H }, cam, tr.cam !== false);
+  tr.pts.push({ t: T, x: pt.x, y: pt.y, cx: pt.cx, cy: pt.cy });
+  F.lost = false; F.lastBar = '';
+  renderFollowBar();
+  renderTracks(true);
+  if (video.paused) play();
+}
+
+function onFollowFrame(now, meta) {
+  if (!F.running) return;
+  if (!video.paused) followStep(meta.mediaTime);
+  if (F.running) F.cb = video.requestVideoFrameCallback(onFollowFrame);
+}
+
+function followStep(t) {
+  const tr = F.track, last = tr.pts[tr.pts.length - 1];
+  if (!last || F.lost || F.catchUp || t <= last.t + 0.001) return;
+  if (t - last.t > 0.6) {
+    // Gerät kam nicht hinterher (Bilder übersprungen): zurück zum letzten Bild, langsamer weiter
+    pause();
+    F.catchUp = true;
+    if (video.playbackRate > 0.25) { video.playbackRate = 0.25; F.slowed = true; }
+    video.currentTime = last.t;
+    return;
+  }
+  const q = performance.now();
+  let r;
+  try { r = F.tracker.step((t - last.t) * fps()); } catch (e) { console.error(e); finishFollow(); return; }
+  const ms = performance.now() - q;
+  F.ms = F.ms ? F.ms * 0.85 + ms * 0.15 : ms;
+  tr.pts.push({ t, x: r.x, y: r.y, cx: r.cx, cy: r.cy });
+  if (r.lost) {
+    pause();
+    // die letzten Bilder waren nur geschätzt
+    tr.pts.splice(Math.max(1, tr.pts.length - 5));
+    F.lost = true; F.lastBar = '';
+    renderFollowBar();
+    toast('Spieler verloren – tippe ihn im Bild an, dann geht es weiter. Oder „Fertig“.', 5000);
+  }
+  // Gerät zu langsam für jedes Bild: noch langsamer abspielen
+  const frameMs = 1000 / fps() / (video.playbackRate || 1);
+  if (!F.slowed && F.ms > frameMs * 0.8 && video.playbackRate > 0.25) {
+    F.slowed = true;
+    video.playbackRate = 0.25;
+    toast('Follow läuft jetzt mit 0,25×, damit kein Bild ausgelassen wird.', 3000);
+  }
+}
+
+video.addEventListener('seeked', () => {
+  if (!F.running) return;
+  const tr = F.track, T = video.currentTime, last = tr.pts[tr.pts.length - 1];
+  if (!last) return;
+  if (F.catchUp) { F.catchUp = false; if (Math.abs(T - last.t) < 0.05) { play(); return; } }
+  if (T < last.t - 0.001) {
+    // zurückgespult: ab hier neu verfolgen
+    if (T < tr.pts[0].t) { finishFollow(); return; }
+    const c = trackAt(tr, T);
+    trimTrack(tr, T);
+    const tk = F.tracker;
+    tk.init({ x: c.x, y: c.y }, null, c, tr.cam !== false, true);
+    tr.pts.push({ t: T, x: c.x, y: c.y, cx: c.cx, cy: c.cy });
+    F.lost = false; F.lastBar = '';
+    renderFollowBar();
+    renderTracks(true);
+  } else if (T > last.t + 0.001) {
+    if (T - last.t <= 0.3 && video.paused && !F.lost) followStep(T); // Bild für Bild weiter
+    else if (T - last.t > 0.3) finishFollow();
+  }
+});
+video.addEventListener('ended', () => finishFollow());
+
+function finishFollow() {
+  if (!F.running) return;
+  F.running = false; F.lost = false; F.catchUp = false;
+  if (F.cb && video.cancelVideoFrameCallback) video.cancelVideoFrameCallback(F.cb);
+  F.cb = 0;
+  video.playbackRate = F.oldRate || 1;
+  const tr = F.track;
+  F.track = null; F.lastBar = '';
+  if (tr && S.project) {
+    if (tr.pts.length < 3) S.project.tracks = S.project.tracks.filter((x) => x !== tr);
+    else toast(`Laufweg „${esc(tr.name || 'Follow')}“ gespeichert.`, 2500);
+    saveProject();
+  }
+  renderTracks(true);
+  renderFollowBar();
+}
+
+function renderFollowBar() {
+  const bar = $('#followBar');
+  const show = drawer.tool === 'follow' && S.view === 'analyse';
+  bar.classList.toggle('hidden', !show);
+  if (!show) { F.lastBar = ''; return; }
+  const T = video.currentTime || 0;
+  const vis = F.running ? [] : tracksFor(S.videoId).filter((t) => trackVisible(t, T));
+  const key = (F.running ? 'r' + F.track.id + (F.lost ? 'L' : '') : 'i' + (video.paused ? 'p' : '')) + vis.map((t) => t.id + t.style).join(',');
+  if (key === F.lastBar) return;
+  F.lastBar = key;
+  bar.innerHTML = '';
+  if (F.running) {
+    const n = esc(F.track.name || 'Spieler');
+    bar.append(el('span', { class: 'dot' }),
+      el('span', { html: F.lost ? `<b>${n}</b> verloren – tippe ihn im Bild an` : `Follow <b>${n}</b> – liegt das Kreuz daneben, tippe auf den Spieler` }),
+      el('button', { class: 'btn small primary', text: 'Fertig', onclick: (e) => { e.stopPropagation(); finishFollow(); } }));
+    return;
+  }
+  bar.append(el('span', { text: vis.length ? 'Neuen Spieler antippen – oder ein Kreuz antippen, um ab hier weiter zu verfolgen' : (video.paused ? 'Spieler antippen (oder Rahmen um ihn ziehen)' : 'Video anhalten, dann Spieler antippen') }));
+  for (const t of vis) {
+    bar.append(el('span', { class: 'ft', style: { borderLeftColor: t.color } }, [
+      el('b', { text: t.name || 'Follow' }),
+      el('button', { class: 'btn small', text: t.style === 'tail' ? 'Schweif' : 'Ganzer Weg', title: 'Darstellung umschalten', onclick: (e) => {
+        e.stopPropagation();
+        t.style = t.style === 'tail' ? 'full' : 'tail';
+        saveProject(); F.lastBar = ''; renderFollowBar(); renderTracks(true);
+      } }),
+      el('button', { class: 'btn small', text: '✕', title: 'Laufweg löschen', onclick: async (e) => {
+        e.stopPropagation();
+        if (!(await confirmBox(`Laufweg „${t.name || 'Follow'}“ löschen?`, '', 'Löschen'))) return;
+        pushUndo();
+        S.project.tracks = S.project.tracks.filter((x) => x !== t);
+        saveProject(); F.lastBar = ''; renderFollowBar(); renderTracks(true);
+      } })
+    ]));
+  }
+}
+
+function askFollow() {
+  return new Promise((resolve) => {
+    const o = Object.assign({ style: 'full', cam: true }, S.settings.follow || {});
+    const inp = el('input', { type: 'text', placeholder: 'z. B. #17 oder Name' });
+    inp.style.flex = '1';
+    // Vorschläge: Spieler aus dem Panel, zuerst die vom markierten Clip
+    const p = panel();
+    const sel = evById(S.selectedId);
+    const fromClip = (sel?.desc || []).filter((d) => /spieler/i.test(d.g)).map((d) => d.v);
+    const players = [...new Set([...fromClip, ...(p?.groups || []).filter((g) => /spieler/i.test(g.name)).flatMap((g) => g.items.map((i) => i.label))])];
+    if (fromClip.length) inp.value = fromClip[0];
+    let style = o.style;
+    const styleBtns = [['full', 'Ganzer Weg bleibt stehen'], ['tail', 'Kurzer Schweif']].map(([v, n]) => {
+      const b = el('button', { class: 'btn small' + (v === style ? ' primary' : ''), text: n, onclick: () => {
+        style = v; styleBtns.forEach((x) => x.classList.toggle('primary', x === b));
+      } });
+      return b;
+    });
+    const cb = el('input', { type: 'checkbox', checked: o.cam !== false });
+    let done = false;
+    const finish = (v) => { if (done) return; done = true; closeModal._onClose = null; closeModal(); resolve(v); };
+    const ok = () => {
+      S.settings.follow = { style, cam: cb.checked }; saveSettings();
+      finish({ name: inp.value.trim(), style, cam: cb.checked });
+    };
+    inp.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); ok(); }
+      if (e.key === 'Escape') finish(null);
+    });
+    openModal(el('div', { class: 'follow-dlg' }, [
+      el('h2', { text: '⌖ Follow: Spieler verfolgen' }),
+      el('p', { class: 'muted small', text: 'TAGGO verfolgt den angetippten Spieler, während das Video langsam läuft, und zeichnet seinen Laufweg. Liegt das Kreuz einmal daneben: einfach auf den Spieler tippen. Zum Beenden „Fertig“ oder Esc.' }),
+      el('div', { class: 'row' }, [el('span', { class: 'muted', text: 'Name' }), inp]),
+      players.length ? el('div', { class: 'chips' }, players.map((n) => el('button', { class: 'chip', text: n, onclick: () => { inp.value = n; } }))) : null,
+      el('div', { class: 'row' }, [el('span', { class: 'muted', text: 'Spur' }), ...styleBtns]),
+      el('label', { class: 'row' }, [cb, el('span', { text: 'Kamera schwenkt mit – Bewegung ausgleichen (bei fester Kamera ausschalten)' })]),
+      el('div', { class: 'actions' }, [
+        el('button', { class: 'btn', text: 'Abbrechen', onclick: () => finish(null) }),
+        el('button', { class: 'btn primary', text: 'Verfolgen starten', onclick: ok })
+      ])
+    ]));
+    setTimeout(() => inp.focus(), 30);
+    closeModal._onClose = () => { if (!done) { done = true; resolve(null); } };
+  });
+}
+
+// ------------------------------------------------------------------ Rücksprung-Marker
+// Merkt sich automatisch, wo du warst, bevor du dir einen Clip ansiehst (R = zurück).
+function rememberSpot() {
+  if (!S.project || !currentVideo() || !video.videoWidth) return;
+  if (S.reviewing && S.project.resume && vidById(S.project.resume.videoId)) return;
+  S.project.resume = { videoId: S.videoId, t: video.currentTime };
+  S.reviewing = true;
+  saveProject();
+  updateResumeBtn(true);
+  timeline.render();
+}
+function setMarkerHere() {
+  if (!S.project || !currentVideo()) return;
+  S.project.resume = { videoId: S.videoId, t: video.currentTime };
+  S.reviewing = true;
+  saveProject();
+  updateResumeBtn(true);
+  timeline.render();
+  toast(`📍 Marker gesetzt bei ${fmtTime(video.currentTime, false)} – mit R oder ↩ kommst du zurück.`, 2500);
+}
+async function goResume() {
+  const r = S.project?.resume;
+  if (!r || !vidById(r.videoId)) { toast('Noch kein Rücksprung-Marker gesetzt (Umschalt + R).'); return; }
+  if (r.videoId !== S.videoId && !(await loadVideo(r.videoId))) return;
+  pause();
+  seek(r.t);
+  S.reviewing = false;
+  timeline.ensureVisible(r.t);
+  timeline.render();
+  updateResumeBtn(true);
+  toast(`↩ Zurück bei ${fmtTime(r.t, false)}`, 1500);
+}
+let resumeKey = '';
+function updateResumeBtn(force) {
+  const b = $('#btnResume');
+  const r = S.project?.resume;
+  const show = !!(r && S.reviewing && vidById(r.videoId) && (r.videoId !== S.videoId || Math.abs((video.currentTime || 0) - r.t) > 1.5));
+  const key = show ? r.videoId + '|' + r.t : '';
+  if (!force && key === resumeKey) return;
+  resumeKey = key;
+  b.classList.toggle('hidden', !show);
+  if (show) {
+    b.textContent = '↩ ' + fmtTime(r.t, false);
+    b.title = `Zurück zu ${fmtTime(r.t, false)}${r.videoId !== S.videoId ? ' (anderes Video)' : ''} – Taste R`;
+  }
+}
+$('#btnResume').addEventListener('click', goResume);
+$('#btnMarkHere').addEventListener('click', setMarkerHere);
+
 
 // ------------------------------------------------------------------ Zeitleiste
 function lanes() {
@@ -613,6 +924,7 @@ const timeline = new Timeline($('#timeline'), {
   getEvents: () => (S.project?.events || []).filter((e) => e.videoId === S.videoId)
     .map((e) => (e.open ? { ...e, end: Math.max(e.start + 0.1, video.currentTime) } : e)),
   getMarks: () => annsFor(S.videoId).map((a) => a.t),
+  getResume: () => (S.reviewing && S.project?.resume?.videoId === S.videoId ? S.project.resume.t : null),
   getSelectedId: () => S.selectedId,
   onSeek: (t) => { pause(); seek(t); },
   onSelectEvent: (id) => { selectEvent(id, true); }
@@ -662,6 +974,8 @@ function tag(b, btnEl) {
   const v = currentVideo();
   if (!v || S.missing || !duration()) { toast('Bitte zuerst ein Video laden.'); return; }
   const t = video.currentTime;
+  const rs = S.project.resume;
+  if (S.reviewing && rs && (rs.videoId !== v.id || t > rs.t + 1)) { S.reviewing = false; updateResumeBtn(true); }
   const node = btnEl || $(`#tagButtons [data-id="${b.id}"]`);
   if (node) { node.classList.add('hit'); setTimeout(() => node.classList.remove('hit'), 120); }
   pushUndo();
@@ -734,6 +1048,7 @@ function toggleDesc(g, v) {
 
 // ------------------------------------------------------------------ Clips
 function selectEvent(id, seekTo = false) {
+  if (seekTo) rememberSpot();
   S.selectedId = id;
   const ev = evById(id);
   renderDescriptors();
@@ -755,6 +1070,7 @@ function selectEvent(id, seekTo = false) {
 async function playClip(id, queue = null) {
   const ev = evById(id);
   if (!ev) return;
+  rememberSpot();
   S.playing = { queue: queue || [id], idx: queue ? queue.indexOf(id) : 0, busy: true };
   if (ev.videoId !== S.videoId) {
     const ok = await loadVideo(ev.videoId);
@@ -922,10 +1238,20 @@ async function doExport(kind) {
     const desc = descList.join(' ');
     const dims = videoDims(v);
     const title = opts.title ? { text: [e.label, ...descList].join(' · '), color: e.color } : null;
+    const trks = opts.drawings ? tracksFor(e.videoId).filter((tr) => tr.pts.length > 1 && tr.pts[0].t < e.end && trackEnd(tr) > e.start) : [];
     const drawings = opts.drawings
-      ? annsFor(e.videoId).filter((a) => a.t >= e.start && a.t < e.end).map((a) => ({ t: a.t, png: makeOverlay(dims, a.shapes, title) }))
+      ? annsFor(e.videoId).filter((a) => a.t >= e.start && a.t < e.end).map((a) => ({ t: a.t, png: makeOverlay(dims, a.shapes, title, trks, a.t) }))
       : [];
-    clips.push({
+    const extra = {};
+    if (trks.length) {
+      if (WEB) extra.drawTracks = (g, t, rect) => drawTracks(g, trks, t, rect);
+      else {
+        toast('Laufwege werden vorbereitet …', 2000);
+        extra.trackFrames = await makeTrackFrames(dims, trks, e.start, e.end);
+        extra.trackBlank = makeOverlay(dims, null, null);
+      }
+    }
+    clips.push({ ...extra,
       path: v.path, hasAudio: !!v.hasAudio, start: e.start, end: e.end,
       label: `${e.label}${desc ? ' ' + desc : ''} ${fmtTime(e.t, false).replace(/:/g, '-')}`,
       titlePng: title ? makeOverlay(dims, null, title) : null,
@@ -979,14 +1305,35 @@ function drawTitle(g, r, title) {
   g.restore();
 }
 
-function makeOverlay(dims, shapes, title) {
+function makeOverlay(dims, shapes, title, trks = null, t = 0) {
   const c = document.createElement('canvas');
   c.width = OUT_W; c.height = OUT_H;
   const g = c.getContext('2d');
   const r = outRect(dims);
+  if (trks && trks.length) drawTracks(g, trks, t, r);
   if (shapes && shapes.length) drawShapes(g, shapes, r);
   if (title) drawTitle(g, r, title);
   return c.toDataURL('image/png');
+}
+
+// Laufwege als Bildfolge (30 Bilder/s, im Raster ab Clip-Start) für den Export mit ffmpeg
+async function makeTrackFrames(dims, trks, start, end) {
+  const t0 = Math.max(start, Math.min(...trks.map((t) => t.pts[0].t)));
+  const t1 = Math.min(end, Math.max(...trks.map((t) => trackEnd(t))));
+  const c = document.createElement('canvas');
+  c.width = OUT_W; c.height = OUT_H;
+  const g = c.getContext('2d');
+  const r = outRect(dims);
+  const out = [];
+  const k0 = Math.max(0, Math.ceil((t0 - start) * 30 - 0.5)), k1 = Math.floor((t1 - start) * 30 + 0.5);
+  for (let k = k0; k <= k1; k++) {
+    const t = start + k / 30;
+    g.clearRect(0, 0, OUT_W, OUT_H);
+    drawTracks(g, trks, t, r);
+    out.push({ t, png: c.toDataURL('image/png') });
+    if (out.length % 15 === 0) await new Promise((res) => setTimeout(res, 0));
+  }
+  return out;
 }
 
 function askExportOptions(nClips, nDraw, kind) {
@@ -1093,8 +1440,14 @@ function tick() {
       }
     }
   }
+  // Marker beim normalen Abspielen erreicht = Rücksprung nicht mehr nötig
+  const rs = S.project?.resume;
+  if (S.reviewing && rs && rs.videoId === S.videoId && !video.paused && !S.playing && lastT < rs.t && t >= rs.t && t - lastT < 1.5) S.reviewing = false;
+  if (F.running && !video.requestVideoFrameCallback && !video.paused) followStep(video.currentTime);
   lastT = video.currentTime || 0;
 
+  if (S.view === 'present' || S.view === 'analyse') renderTracks();
+  if (S.view === 'analyse') { updateResumeBtn(); if (drawer.tool === 'follow') renderFollowBar(); }
   if (S.view === 'present') updateDrawingDisplay();
   if (S.view === 'analyse') {
     updateDrawingDisplay();
@@ -1108,6 +1461,7 @@ function tick() {
 
 // ------------------------------------------------------------------ Ansichten
 function setView(name) {
+  if (S.view === 'analyse' && name !== 'analyse') { finishFollow(); if (name === 'present') rememberSpot(); }
   // Präsentation und Analyse teilen sich denselben Videoplayer: Bühne umhängen
   if (name === 'present' && stage.parentElement !== $('#presStage')) { setTool('none'); $('#presStage').appendChild(stage); }
   if (name !== 'present' && stage.parentElement === $('#presStage')) $('.stage-wrap').appendChild(stage);
@@ -1173,6 +1527,7 @@ window.addEventListener('keydown', (e) => {
       if (kl === 'i') setClipStart();
       else if (kl === 'o') setClipEnd();
       else if (kl === 'm') toggleMute();
+      else if (kl === 'r') { if (e.shiftKey) setMarkerHere(); else goResume(); }
       else if (kl === 'l') $('#btnLoop').click();
     }
   }
@@ -1193,12 +1548,14 @@ $('#btnHelp').addEventListener('click', async () => {
     ['Leertaste', 'Abspielen / Pause'], ['← / →', '1 Bild zurück / vor'], ['Umschalt + ← / →', '5 Sekunden zurück / vor'],
     ['[ / ]', 'Langsamer / schneller'], ['↑ / ↓', 'Vorheriger / nächster Clip'], ['Enter', 'Markierten Clip abspielen'],
     ['I / O', 'Clip-Start / -Ende auf aktuelle Position'], ['Entf', 'Markierten Clip (oder Form) löschen'], ['Strg + Z', 'Rückgängig'],
+    ['R', 'Zurück zur Stelle, an der du zuletzt warst (Rücksprung-Marker ↩)'], ['Umschalt + R', 'Rücksprung-Marker hier setzen (📍)'],
     ['L', 'Schleife an/aus'], ['M', 'Ton an/aus'], ['Esc', 'Zeichenwerkzeug beenden'], ['F11', 'Programm im Vollbild'],
     ['Doppelklick Video', 'Video im Vollbild'], ['Mausrad Zeitleiste', 'Zoomen (Umschalt = verschieben)'],
     ['Präsentation', 'Links die Clip-Liste nach Tags, rechts das Video. ↑/↓ = Clip wechseln, F = Vollbild, B = Liste ein/aus'],
     ['Vergleich', '▶︎ Beide starten = beide Videos gleichzeitig, ⟲ Startpunkte = beide zurück auf den Startpunkt'],
     ['⚙ Einstellungen', 'Hell oder Dunkel, Lizenz anzeigen und ändern'],
     ['Textfeld', 'Werkzeug T: ins Video klicken = neues Textfeld, auf ein Textfeld klicken = bearbeiten'],
+    ['Follow ⌖', 'Video anhalten, Spieler antippen (oder Rahmen um ihn ziehen): TAGGO verfolgt ihn und zeichnet seinen Laufweg. Kreuz daneben = auf den Spieler tippen. Esc = fertig'],
     ['Panel-Tasten', 'Jeder Tag-Button kann eine eigene Taste haben (Tag-Panels → Bearbeiten). Panel-Tasten haben Vorrang.']
   ];
   openModal(el('div', {}, [
