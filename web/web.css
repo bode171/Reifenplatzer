@@ -7,32 +7,70 @@ canvas { touch-action: none; }
 button, .tag-btn, .clip-row, .pres-clip { touch-action: manipulation; }
 body.web #btnConvert { display: none !important; }
 
-/* größere Ziele für Finger */
+/* Tablet (iPad/Android): kompakt und aufgeräumt, damit das Video möglichst groß ist */
 @media (pointer: coarse) {
-  .ctl { min-width: 42px; height: 40px; }
-  .btn { min-height: 38px; }
-  .btn.small { min-height: 34px; }
-  .clip-row { padding-top: 9px; padding-bottom: 9px; }
-  .pres-clip { padding-top: 12px; padding-bottom: 12px; }
-  select, input[type=text], input[type=number], textarea { font-size: 16px; }
-  .tool-btn, .tools button { min-width: 40px; min-height: 40px; }
+  input[type=text], input[type=number], textarea { font-size: 16px; }
 }
+@media (max-width: 1366px) {
+  /* Kopfleiste */
+  .topbar { height: 42px; gap: 10px; padding: 0 10px; }
+  .brand { font-size: 15px; gap: 7px; }
+  .brand .logo { width: 24px; height: 24px; }
+  .project-btn { max-width: 200px; padding: 4px 10px; font-size: 13px; }
+  .tabs { margin-left: 4px; gap: 2px; }
+  .tabs button { white-space: nowrap; padding: 6px 10px; font-size: 13.5px; }
+  .icon-btn { width: 28px; height: 28px; }
 
-/* Tablet quer (z. B. iPad 1180×820 oder 1024×768) */
-@media (max-width: 1280px) {
-  .sidebar { width: 330px; }
-  .pres-side { width: 310px; }
-  .project-btn { max-width: 220px; }
+  /* Analyse: schmale Ränder, kleine Leisten */
+  .analyse-main { padding: 6px; gap: 6px; }
+  .videobar { gap: 6px; }
+  .videobar .btn, .videobar select { padding: 3px 8px; font-size: 12.5px; }
+  .videobar select { max-width: 220px; }
+  .stage-wrap { gap: 6px; }
+  .draw-tools { width: 40px; gap: 2px; padding: 4px 3px; }
+  .draw-tools button { width: 30px; height: 28px; font-size: 14px; }
+  .draw-tools select { width: 34px; font-size: 10px; padding: 2px 0; }
+  .controls { gap: 4px; padding: 4px 6px; }
+  .ctl { min-width: 32px; height: 30px; padding: 0 6px; }
+  .ctl.play { min-width: 46px; }
+  .controls select { padding: 2px 4px; font-size: 12px; }
+  .time { white-space: nowrap; font-size: 12.5px; padding: 0 6px; }
+  .timeline-wrap { height: 100px; }
+
+  /* Seitenleiste: schmal, kleinere Tag-Buttons */
+  .sidebar { width: 270px; padding: 6px; gap: 6px; }
+  .tag-grid { grid-template-columns: repeat(2, 1fr); gap: 4px; }
+  .tag-btn { min-height: 34px; font-size: 12px; padding: 4px 5px 4px 7px; border-radius: 6px; }
+  .tag-btn .k { font-size: 9.5px; }
+  .chip { padding: 2px 8px; font-size: 11.5px; }
+  .sidebar .btn, .sidebar .btn.small { padding: 3px 8px; font-size: 12px; }
+  .clip-filters select { font-size: 11.5px; padding: 2px; }
+  .clip-row { padding: 4px 6px 4px 0; gap: 6px; }
+  .clip-row .t1 { font-size: 12.5px; }
+  .clip-row .t2 { font-size: 11px; }
+  .clip-row .bar { min-height: 26px; }
+
+  /* Präsentation */
+  .pres-side { width: 250px; }
+  .pres-side-head { padding: 8px; gap: 6px; }
+  .pres-side-head .btn, .pres-side-tools select { padding: 3px 8px; font-size: 12.5px; }
+  .pres-group { padding: 6px 8px 6px 6px; margin: 6px 6px 2px; border-left-width: 4px; }
+  .pres-group-name { font-size: 15px; }
+  .pres-group-play { width: 28px; height: 26px; font-size: 12px; }
+  .pres-clip { grid-template-columns: 26px 1fr; padding: 5px 8px 5px 6px; margin: 1px 6px 1px 10px; }
+  .pres-num { font-size: 14px; }
+  .pres-clip-label { font-size: 14px; }
+  .pres-clip-time { font-size: 13px; }
+  .pres-controls { gap: 4px; padding: 4px 6px; }
+
   .stats-body { grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); }
-}
-@media (max-width: 1100px) {
-  .sidebar { width: 300px; }
-  .tag-grid { grid-template-columns: repeat(2, 1fr); }
   .modal { min-width: 0; width: min(560px, 94vw); }
   .help-grid { grid-template-columns: 120px 1fr; }
-  .controls, .pres-controls { flex-wrap: wrap; row-gap: 6px; }
-  .time { white-space: nowrap; font-size: 13px; padding: 0 6px; }
-  .tabs button { white-space: nowrap; padding: 8px 10px; }
+  .controls, .pres-controls { flex-wrap: wrap; row-gap: 4px; }
+}
+@media (max-width: 1100px) {
+  .sidebar { width: 240px; }
+  .pres-side { width: 230px; }
 }
 
 /* Tablet hochkant / Handy: Video oben, Buttons und Clips darunter */
