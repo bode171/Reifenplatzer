@@ -3,7 +3,7 @@
 // was dort der Hauptprozess macht: Speichern, Videos öffnen, Export.
 (function () {
   'use strict';
-  var WEB_VERSION = '1.5.0';
+  var WEB_VERSION = '1.6.0';
 
   // ---------------------------------------------------------------- Speicher (IndexedDB)
   var dbp = null, mem = { kv: {}, videos: {} }, noDb = false;
@@ -412,6 +412,7 @@
     licenseStatus: function () { return Promise.resolve({ ok: true, name: 'TAGGO Web-App', expires: '', daysLeft: 9999, reason: '', none: false, expired: false }); },
     licenseActivate: function () { return Promise.resolve({ ok: true }); },
     licenseChange: function () { return Promise.resolve(true); },
+    licenseCopyDevice: function () { return Promise.resolve(''); },
     licenseOpen: function () { return Promise.resolve(true); },
     quit: function () { return Promise.resolve(true); },
     pathForFile: function (file) { try { return putVideo(file); } catch (e) { return ''; } },

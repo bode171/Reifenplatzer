@@ -1,7 +1,7 @@
 {
   "name": "taggo",
   "productName": "TAGGO",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "description": "Videoanalyse für Eishockey und Teamsport – taggen, zeichnen, vergleichen, exportieren",
   "main": "main.js",
   "author": "TAGGO",
@@ -9,7 +9,8 @@
   "private": true,
   "scripts": {
     "start": "electron .",
-    "dist": "electron-builder --win nsis --x64 --publish never"
+    "dist": "electron-builder --win nsis --x64 --publish never",
+    "dist:mac": "electron-builder --mac dmg --publish never"
   },
   "dependencies": {
     "ffmpeg-static": "^5.2.0"
@@ -40,7 +41,9 @@
       "target": [
         {
           "target": "nsis",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         }
       ],
       "icon": "build/icon.png"
@@ -54,6 +57,21 @@
       "shortcutName": "TAGGO",
       "artifactName": "TAGGO-Setup-${version}.exe",
       "language": "1031"
+    },
+    "afterPack": "tools/mac-signieren.js",
+    "mac": {
+      "target": [
+        {
+          "target": "dmg"
+        }
+      ],
+      "icon": "build/icon.png",
+      "category": "public.app-category.sports",
+      "identity": null,
+      "artifactName": "TAGGO-${version}-Mac-${arch}.${ext}"
+    },
+    "dmg": {
+      "title": "TAGGO ${version}"
     }
   }
 }

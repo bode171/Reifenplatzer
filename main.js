@@ -1,7 +1,7 @@
 // TAGGO – Hauptprozess (Fenster, Dateien, ffmpeg)
 'use strict';
 
-const { app, BrowserWindow, ipcMain, dialog, shell, Menu, protocol } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Menu, protocol, clipboard } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -181,7 +181,12 @@ function createWindow() {
       nodeIntegration: false
     }
   });
-  Menu.setApplicationMenu(null);
+  // Windows: kein Menü. Mac: schlankes Standardmenü (ohne geht dort Kopieren/Einfügen mit Cmd nicht)
+  if (process.platform === 'darwin') {
+    Menu.setApplicationMenu(Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }]));
+  } else {
+    Menu.setApplicationMenu(null);
+  }
   loadStartPage();
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:/.test(url)) shell.openExternal(url);
@@ -231,7 +236,7 @@ function sendProgress(payload) {
 let license = null;
 const lic = () => (license = license || createLicense(dataDir()));
 // Nur das Nötige an die Oberfläche geben (nicht den Key selbst)
-const publicInfo = (r) => ({ ok: !!r.ok, name: r.name || '', expires: r.expiresText || '', daysLeft: r.daysLeft, reason: r.reason || '', none: !!r.none, expired: !!r.expired });
+const publicInfo = (r) => ({ ok: !!r.ok, name: r.name || '', expires: r.expiresText || '', daysLeft: r.daysLeft, reason: r.reason || '', none: !!r.none, expired: !!r.expired, wrongDevice: !!r.wrongDevice, device: lic().deviceCode(), boundDevice: r.device || '' });
 
 function loadStartPage(change = false) {
   const st = lic().status();
@@ -249,6 +254,7 @@ ipcMain.handle('license:activate', (e, key) => {
   if (r.ok) setTimeout(() => win.loadURL('rpapp://app/index.html'), 1200);
   return publicInfo(r);
 });
+ipcMain.handle('license:copyDevice', () => { const c = lic().deviceCode(); clipboard.writeText(c); return c; });
 ipcMain.handle('license:change', () => { loadStartPage(true); return true; });
 ipcMain.handle('license:open', () => { if (lic().status().ok) win.loadURL('rpapp://app/index.html'); return true; });
 ipcMain.handle('app:quit', () => { app.quit(); return true; });

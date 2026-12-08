@@ -15,6 +15,14 @@
     <h2 id="licTitle">Lizenz eingeben</h2>
     <div id="licCurrent" class="lic-current hidden"></div>
     <div id="licMsg" class="lic-msg"></div>
+    <div class="lic-device">
+      <div>
+        <div class="muted small">Geräte-Code dieses Computers</div>
+        <div id="licDevice" class="lic-device-code">…</div>
+      </div>
+      <button id="licCopy" class="btn">Kopieren</button>
+    </div>
+    <p class="muted small lic-hint">Jeder Key gilt nur für ein Gerät. Schicken Sie diesen Geräte-Code an den Hersteller – Sie bekommen dann einen Key genau für diesen Computer.</p>
     <label class="muted small" for="licKey">Lizenz-Key (beginnt mit „RP1.“)</label>
     <textarea id="licKey" rows="4" spellcheck="false" placeholder="RP1.…"></textarea>
     <div class="actions">
@@ -22,7 +30,7 @@
       <button id="licBack" class="btn hidden">Zurück zum Programm</button>
       <button id="licGo" class="btn primary">Freischalten</button>
     </div>
-    <p class="muted small">Den Key erhalten Sie vom Hersteller. Einfach komplett kopieren und oben einfügen (Strg + V).</p>
+    <p class="muted small">Den Key erhalten Sie vom Hersteller. Einfach komplett kopieren und oben einfügen (Windows: Strg + V, Mac: ⌘ + V).</p>
   </div>
   <script src="lizenz-seite.js"></script>
 </body>

@@ -32,6 +32,7 @@ contextBridge.exposeInMainWorld('rp', {
   licenseStatus: call('license:status'),
   licenseActivate: call('license:activate'),
   licenseChange: call('license:change'),
+  licenseCopyDevice: call('license:copyDevice'),
   licenseOpen: call('license:open'),
   quit: call('app:quit'),
   pathForFile: (file) => { try { return webUtils.getPathForFile(file); } catch (e) { return ''; } },

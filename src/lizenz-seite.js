@@ -13,10 +13,15 @@
   const msg = (text, kind) => { const m = $('#licMsg'); m.textContent = text || ''; m.className = 'lic-msg' + (kind ? ' ' + kind : ''); };
 
   const st = await api.licenseStatus();
+  $('#licDevice').textContent = st.device || '–';
+  $('#licCopy').addEventListener('click', async () => {
+    const c = await api.licenseCopyDevice();
+    if (c) { $('#licCopy').textContent = 'Kopiert ✓'; setTimeout(() => { $('#licCopy').textContent = 'Kopieren'; }, 1800); }
+  });
   if (change && st.ok) {
     $('#licTitle').textContent = 'Lizenz';
     $('#licCurrent').classList.remove('hidden');
-    $('#licCurrent').textContent = `Lizenziert für: ${st.name || '–'} · gültig bis ${fmt(st.expires)}`;
+    $('#licCurrent').textContent = `Lizenziert für: ${st.name || '–'} · gültig bis ${fmt(st.expires)}` + (st.boundDevice ? '' : ' · ohne Gerätebindung (älterer Key)');
     $('#licBack').classList.remove('hidden');
     $('#licQuit').classList.add('hidden');
     msg('Hier können Sie einen neuen Key eingeben, z. B. zur Verlängerung.');

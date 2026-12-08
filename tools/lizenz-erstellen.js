@@ -10,7 +10,7 @@ const os = require('os');
 const path = require('path');
 const readline = require('readline');
 const { execSync } = require('child_process');
-const { decodeKey } = require('../lizenz');
+const { decodeKey, normDeviceCode } = require('../lizenz');
 
 const DIR = process.env.RP_LIZENZ_ORDNER || path.join(os.homedir(), 'Documents', 'Reifenplatzer-Lizenz');
 const PRIV = path.join(DIR, 'privater-schluessel.pem');
@@ -30,9 +30,9 @@ function parseDate(s) {
   return null;
 }
 
-function makeKey(name, expires) {
+function makeKey(name, expires, device) {
   const priv = crypto.createPrivateKey(fs.readFileSync(PRIV));
-  const data = { n: name, e: iso(expires), i: iso(new Date()), id: crypto.randomBytes(4).toString('hex') };
+  const data = { n: name, e: iso(expires), i: iso(new Date()), id: crypto.randomBytes(4).toString('hex'), d: device };
   const payload = b64url(JSON.stringify(data));
   const sig = crypto.sign(null, Buffer.from(payload, 'utf8'), priv);
   return { key: `RP1.${payload}.${b64url(sig)}`, data };
@@ -46,8 +46,8 @@ async function main() {
     process.exitCode = 1;
     return;
   }
-  // Direktaufruf ohne Fragen: node lizenz-erstellen.js "Name" 30.06.2027
-  let [name, until] = process.argv.slice(2);
+  // Direktaufruf ohne Fragen: node lizenz-erstellen.js "Name" 30.06.2027 K7QM-2XR0
+  let [name, until, devArg] = process.argv.slice(2);
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
   const ask = (q) => new Promise((r) => rl.question(q, r));
   console.log('\n  ===== TAGGO: Lizenz-Key erstellen =====\n');
@@ -58,19 +58,34 @@ async function main() {
     date = parseDate(a);
     if (!date) console.log('  Das Datum habe ich nicht verstanden.');
   }
+  let device = normDeviceCode(devArg);
+  while (!device) {
+    const a = await ask('  Geräte-Code des Kunden (steht in TAGGO auf der Lizenz-Seite, z. B. K7QM-2XR0)? ');
+    device = normDeviceCode(a);
+    if (!device) console.log('  Das ist kein gültiger Geräte-Code (8 Zeichen, z. B. K7QM-2XR0).');
+  }
   rl.close();
 
-  const { key, data } = makeKey(name.trim(), date);
+  const { key, data } = makeKey(name.trim(), date, device);
   const check = decodeKey(key);
   if (!check.ok) { console.log('  FEHLER: Der erstellte Key lässt sich nicht prüfen. Passt der Schlüssel zum Programm?'); process.exitCode = 1; return; }
 
-  const exists = fs.existsSync(LOG);
-  fs.appendFileSync(LOG, (exists ? '' : '﻿Name;Gültig bis;Ausgestellt;ID;Key\r\n') + `${data.n.replace(/;/g, ',')};${data.e};${data.i};${data.id};${key}\r\n`, 'utf8');
+  // Liste der ausgestellten Keys (eine ältere Liste ohne Spalte "Gerät" bekommt sie dazu)
+  const HEAD = '﻿Name;Gültig bis;Ausgestellt;ID;Key;Gerät\r\n';
+  if (!fs.existsSync(LOG)) {
+    fs.writeFileSync(LOG, HEAD, 'utf8');
+  } else {
+    const old = fs.readFileSync(LOG, 'utf8');
+    const firstLine = old.split(/\r?\n/)[0];
+    if (!firstLine.includes(';Gerät')) fs.writeFileSync(LOG, HEAD + old.slice(old.indexOf('\n') + 1), 'utf8');
+  }
+  fs.appendFileSync(LOG, `${data.n.replace(/;/g, ',')};${data.e};${data.i};${data.id};${key};${data.d}\r\n`, 'utf8');
   try { execSync('clip', { input: key }); } catch (e) { /* kein clip.exe */ }
 
   const [y, m, d] = data.e.split('-');
   console.log(`\n  Key für:     ${data.n}`);
-  console.log(`  Gültig bis:  ${d}.${m}.${y}\n`);
+  console.log(`  Gültig bis:  ${d}.${m}.${y}`);
+  console.log(`  Gerät:       ${data.d}  (der Key funktioniert nur auf diesem Gerät)\n`);
   console.log('  ' + key + '\n');
   console.log('  Der Key ist schon in der Zwischenablage (einfach mit Strg + V einfügen, z. B. in eine E-Mail).');
   console.log('  Alle ausgestellten Keys stehen in: ' + LOG + '\n');

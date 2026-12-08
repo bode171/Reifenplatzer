@@ -1,6 +1,6 @@
 # TAGGO
 
-Videoanalyse für Eishockey und Teamsport unter Windows: Videos taggen, auf dem Video zeichnen, Szenen vergleichen und als Video, CSV oder PDF exportieren.
+Videoanalyse für Eishockey und Teamsport unter Windows und macOS: Videos taggen, auf dem Video zeichnen, Szenen vergleichen und als Video, CSV oder PDF exportieren.
 
 ## Setup.exe direkt am PC bauen (ohne GitHub)
 
@@ -18,22 +18,43 @@ Falls eine Meldung mit „symbolic link“ erscheint: `Setup-bauen.bat` mit Rech
    Wichtig ist auch der Ordner **`.github`** mit `workflows/build.yml`.
    Falls er beim Hochladen fehlt (Windows zeigt Ordner mit Punkt manchmal nicht an): *Add file → Create new file*, als Namen
    `.github/workflows/build.yml` eintippen und den Inhalt der Datei hineinkopieren.
-3. Oben auf **Actions** klicken. Der Lauf „Windows-Setup bauen“ startet von selbst (sonst links auswählen → *Run workflow*).
+3. Oben auf **Actions** klicken. Der Lauf „Setup bauen (Windows und Mac)“ startet von selbst (sonst links auswählen → *Run workflow*).
 4. Nach ca. 5–8 Minuten ist der Lauf grün. Lauf anklicken → unten bei **Artifacts** auf **TAGGO-Setup** klicken.
    Du bekommst eine ZIP-Datei, darin liegt `TAGGO-Setup-1.0.0.exe`.
 5. Die Setup.exe auf beiden PCs ausführen.
    Windows zeigt eventuell „Der Computer wurde durch Windows geschützt“, weil das Programm nicht signiert ist:
    **Weitere Informationen → Trotzdem ausführen**.
 
+## Mac-Version (ab Version 1.6.0)
+
+GitHub baut bei jedem Lauf auch die Mac-Version mit. Im Lauf unten bei **Artifacts** auf **TAGGO-Mac** klicken. In der ZIP-Datei liegen zwei Dateien:
+- `TAGGO-…-Mac-arm64.dmg` für Macs mit Apple-Chip (M1, M2, M3 … – alle Macs ab Ende 2020),
+- `TAGGO-…-Mac-x64.dmg` für ältere Macs mit Intel-Prozessor.
+
+Installieren: `.dmg` öffnen und TAGGO in den Ordner **Programme** ziehen.
+Weil TAGGO nicht von Apple beglaubigt ist, blockiert der Mac den ersten Start. So erlaubt man es einmalig:
+TAGGO öffnen → Meldung schließen → **Systemeinstellungen → Datenschutz & Sicherheit** → unten bei TAGGO **Dennoch öffnen**.
+Meldet der Mac „TAGGO ist beschädigt“, im Programm **Terminal** einmal eingeben: `xattr -cr /Applications/TAGGO.app`
+(Für eine Version ohne diese Meldungen braucht man ein Apple-Entwicklerkonto, ca. 99 € im Jahr.)
+
 **Neue Version:** Dateien auf GitHub ersetzen, in `package.json` die `version` erhöhen (z. B. `1.0.1`). GitHub baut automatisch neu.
 Die Setup.exe einfach über die alte Version installieren. Projekte und Panels bleiben erhalten.
 
 ## Lizenz-Keys (ab Version 1.3.0)
 
-Das Programm startet nur mit einem gültigen **Lizenz-Key**. Jeder Key enthält einen Namen und ein **Ablaufdatum**.
+Das Programm startet nur mit einem gültigen **Lizenz-Key**. Jeder Key enthält einen Namen, ein **Ablaufdatum** und
+(ab Version 1.6.0) den **Geräte-Code** des Computers: **Ein Key funktioniert nur auf genau einem Gerät.**
 Kurz vor dem Ablauf (14 Tage) erinnert das Programm daran. Danach muss ein neuer Key eingegeben werden (⚙ → *Lizenz-Key ändern*).
 
-**Key erstellen:** `Lizenz-erstellen.bat` doppelklicken, Name und Datum eingeben (z. B. `30.06.2027`, oder `12m` = 12 Monate).
+**Ablauf:**
+1. Der Kunde installiert TAGGO. Auf der Lizenz-Seite steht sein **Geräte-Code** (z. B. `K7QM-2XR0`), mit Knopf **Kopieren**.
+   Diesen Code schickt er dir.
+2. `Lizenz-erstellen.bat` doppelklicken, Name, Datum (z. B. `30.06.2027`, oder `12m` = 12 Monate) und den Geräte-Code eingeben.
+3. Den Key schickst du dem Kunden, er fügt ihn ein – fertig. Auf einem anderen Computer wird der Key abgelehnt.
+
+Braucht jemand TAGGO auf zwei Geräten, bekommt er zwei Keys (je einen pro Geräte-Code).
+Keys, die vor Version 1.6.0 ausgestellt wurden, funktionieren weiter, sind aber an kein Gerät gebunden.
+
 Der Key liegt danach in der Zwischenablage und kann per E-Mail verschickt werden. Alle Keys werden in
 `Dokumente\Reifenplatzer-Lizenz\ausgestellte-lizenzen.csv` mitgeschrieben.
 
@@ -111,6 +132,7 @@ So bringst du etwas auf den anderen PC:
 npm install
 npm start          # Programm starten
 npm run dist       # Setup.exe bauen (unter Windows)
+npm run dist:mac   # .dmg bauen (nur auf einem Mac)
 ```
 
 Aufbau: `main.js` (Fenster, Dateien, ffmpeg, Video-Protokoll mit Range), `preload.js` (Brücke),

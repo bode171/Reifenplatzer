@@ -332,6 +332,9 @@ body.lic-body { display: flex; align-items: center; justify-content: center; use
 .lic-msg.bad { color: var(--danger); font-weight: 600; }
 .lic-msg.good { color: var(--green); font-weight: 600; }
 .lic-current { background: var(--bg3); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; font-weight: 600; }
+.lic-device { display: flex; align-items: center; justify-content: space-between; gap: 12px; background: var(--bg3); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
+.lic-device-code { font-family: Consolas, "Cascadia Mono", Menlo, monospace; font-size: 22px; font-weight: 700; letter-spacing: 2px; user-select: all; }
+.lic-hint { margin: -2px 0 6px; }
 
 /* Vergleich: großer Start-Knopf */
 .cmp-playboth { min-width: 150px; font-size: 14px; }

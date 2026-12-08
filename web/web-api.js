@@ -412,6 +412,7 @@
     licenseStatus: function () { return Promise.resolve({ ok: true, name: 'TAGGO Web-App', expires: '', daysLeft: 9999, reason: '', none: false, expired: false }); },
     licenseActivate: function () { return Promise.resolve({ ok: true }); },
     licenseChange: function () { return Promise.resolve(true); },
+    licenseCopyDevice: function () { return Promise.resolve(''); },
     licenseOpen: function () { return Promise.resolve(true); },
     quit: function () { return Promise.resolve(true); },
     pathForFile: function (file) { try { return putVideo(file); } catch (e) { return ''; } },
