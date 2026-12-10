@@ -84,11 +84,15 @@ Geht sie verloren, können keine neuen Keys mehr erstellt werden.
   Optional wird der **Clip-Titel** (Tag + Zusätze) oben links eingeblendet.
 - **Textfelder:** Werkzeug **T** wählen und ins Video klicken. Text eingeben (Umschalt + Enter = neue Zeile), Größe und Stil wählen (dunkler, heller oder farbiger Kasten, nur Schrift).
   Auf ein vorhandenes Textfeld klicken (oder mit ⬚ doppelklicken) = bearbeiten oder löschen.
-- **Follow (⌖, Laufweg):** Video anhalten, Werkzeug ⌖ wählen und den Spieler antippen (oder einen Rahmen um ihn ziehen), Namen wählen.
-  TAGGO verfolgt den Spieler, während das Video langsam läuft, und zeichnet seinen Laufweg mit (ganzer Weg oder kurzer Schweif).
-  Liegt das Fadenkreuz daneben: einfach auf den Spieler tippen. Verliert TAGGO den Spieler, hält das Video an. **Fertig** oder Esc beendet.
-  Schwenkt die Kamera, wird das ausgeglichen, damit die Spur auf dem Eis bleibt (bei fester Kamera im Dialog ausschalten).
-  Ein vorhandenes Kreuz antippen = ab dieser Stelle neu verfolgen. Laufwege sind auch in Präsentation und Video-Export zu sehen.
+- **Follow (⌖, Laufweg):** Video anhalten, Werkzeug ⌖ wählen und einen Spieler antippen (oder einen Rahmen um ihn ziehen).
+  Im Fenster **Nummer** (erscheint als Schild am Kreuz), Name, **Farbe** und Spur (ganzer Weg oder kurzer Schweif) wählen.
+  **Mehrere Spieler:** „+ Weiterer Spieler“ und den nächsten antippen – dann **Verfolgen starten** (oder Leertaste/Enter):
+  alle werden gleichzeitig verfolgt, jeder in seiner Farbe. Jeder neue Spieler bekommt automatisch eine freie Farbe vorgeschlagen.
+  Liegt ein Kreuz daneben: oben den Spieler wählen und im Bild auf ihn tippen (bei nur einem Spieler einfach antippen).
+  Verliert TAGGO einen Spieler, hält das Video an: antippen – oder mit ✕ ohne ihn weiter. **Fertig** oder Esc beendet.
+  Schwenkt die Kamera, wird das ausgeglichen, damit die Spur auf dem Eis bleibt (bei fester Kamera im Fenster ausschalten).
+  Nachträglich: Spieler oben in der Leiste anklicken = Nummer, Name, Farbe ändern oder löschen. Ein vorhandenes Kreuz im Bild
+  antippen = ab dieser Stelle weiter verfolgen. Laufwege sind auch in Präsentation und Video-Export zu sehen.
 - **Rücksprung-Marker (↩):** Wer beim Taggen zwischendurch einen Clip anschaut, landet mit **R** oder dem grünen Knopf **↩ 25:43** wieder an der Stelle, wo er war.
   TAGGO merkt sich die Stelle automatisch, sobald ein Clip angeklickt wird. Mit 📍 (Umschalt + R) lässt sich der Marker auch selbst setzen.
   Der Marker ist in der Zeitleiste grün zu sehen und bleibt im Projekt gespeichert.

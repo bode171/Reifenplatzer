@@ -408,7 +408,7 @@ function play() {
   video.play().catch(() => {});
 }
 function pause() { clearTimeout(S.holdTimer); video.pause(); }
-function togglePlay() { if (video.paused) play(); else pause(); }
+function togglePlay() { if (video.paused) { if (!F.running && F.pending.length) startFollow(); else play(); } else pause(); }
 function seek(t, keepClip = false) {
   if (!currentVideo()) return;
   if (!keepClip) { S.playing = null; renderClipBadge(); }
@@ -605,11 +605,18 @@ $('#drawHide').addEventListener('click', (e) => {
 });
 
 // ------------------------------------------------------------------ Follow: Laufweg eines Spielers
+// Ablauf: Video anhalten, einen oder mehrere Spieler antippen (je Spieler Name/Nummer/Farbe wählen),
+// dann „Verfolgen starten“: alle gewählten Spieler werden im selben Durchlauf verfolgt.
 const trackCanvas = $('#trackCanvas');
 const tctx = trackCanvas.getContext('2d');
-const F = { running: false, track: null, tracker: null, cb: 0, ms: 0, slowed: false, lost: false, lastBar: '' };
+const FOLLOW_COLORS = ['#ff7a1a', '#2f8cff', '#f1c40f', '#2ecc71', '#e74c3c', '#9b59b6', '#00d2ff', '#e84393', '#ffffff', '#a3e635'];
+const F = {
+  running: false, items: [], pending: [], pendT: 0, tracker: null, cb: 0, ms: 0, slowed: false,
+  lost: new Set(), sel: null, lastT: 0, startT: 0, catchUp: false, lastBar: '', ver: 0, oldRate: 1
+};
 let trackKey = '';
 const tracksFor = (vid) => (S.project?.tracks || []).filter((t) => t.videoId === vid);
+const followLabel = (t) => (t.num ? '#' + t.num + (t.name ? ' ' + t.name : '') : t.name || 'Spieler');
 
 function sizeTrackCanvas() {
   const box = stage.getBoundingClientRect();
@@ -623,10 +630,16 @@ function sizeTrackCanvas() {
 }
 new ResizeObserver(() => { sizeTrackCanvas(); renderTracks(true); }).observe(stage);
 
+// Spuren, die gerade verfolgt werden oder zum Start bereitstehen (immer sichtbar)
+function activeIds() {
+  return new Set(F.running ? F.items.map((t) => t.id) : F.pending.map((q) => q.tr.id));
+}
+
 function renderTracks(force) {
   const T = video.currentTime || 0;
   const list = S.drawVisible && video.videoWidth ? tracksFor(S.videoId) : [];
-  const key = `${T.toFixed(3)}|${list.length}|${F.running ? F.track.pts.length : 0}|${trackCanvas.width}x${trackCanvas.height}`;
+  const npts = F.items.reduce((s, t) => s + t.pts.length, 0);
+  const key = `${T.toFixed(3)}|${list.length}|${npts}|${F.pending.length}|${F.ver}|${trackCanvas.width}x${trackCanvas.height}`;
   if (!force && key === trackKey) return;
   trackKey = key;
   const dpr = window.devicePixelRatio || 1;
@@ -635,7 +648,15 @@ function renderTracks(force) {
   if (!list.length) return;
   tctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   const box = stage.getBoundingClientRect();
-  drawTracks(tctx, list, T, videoRect(video, box.width, box.height), F.running ? F.track.id : null);
+  drawTracks(tctx, list, T, videoRect(video, box.width, box.height), activeIds());
+}
+const redrawFollow = () => { F.ver++; F.lastBar = ''; renderTracks(true); renderFollowBar(); };
+
+// Farbe vorschlagen, die gerade noch kein sichtbarer Laufweg hat
+function suggestColor() {
+  const T = video.currentTime || 0;
+  const used = new Set([...tracksFor(S.videoId).filter((t) => trackVisible(t, T)), ...F.pending.map((q) => q.tr)].map((t) => String(t.color).toLowerCase()));
+  return FOLLOW_COLORS.find((c) => !used.has(c)) || FOLLOW_COLORS[(F.pending.length + used.size) % FOLLOW_COLORS.length];
 }
 
 async function followTap(p, box) {
@@ -643,49 +664,94 @@ async function followTap(p, box) {
   if (F.running) { correctFollow(p, box); return; }
   pause();
   const T = video.currentTime;
+  if (F.pending.length && Math.abs(T - F.pendT) > 0.02) clearPending();
+  // schon gewählten Spieler angetippt: bearbeiten
+  const pq = F.pending.find((q) => Math.hypot(q.p.x - p.x, (q.p.y - p.y) * 0.5625) < 0.035);
+  if (pq) { editFollow(pq.tr); return; }
+  // vorhandenen Laufweg angetippt: ab hier weiter verfolgen
   const hit = hitTrack(tracksFor(S.videoId), T, p);
-  if (hit) { pushUndo(); startFollow(hit, p, box, true); return; }
-  const o = await askFollow();
+  if (hit) {
+    if (F.pending.some((q) => q.tr === hit)) return;
+    if (!F.pending.length) pushUndo();
+    F.pending.push({ tr: hit, p, box, cont: true });
+    F.pendT = T;
+    redrawFollow();
+    return;
+  }
+  const o = await askFollow({ color: suggestColor() });
   if (!o) return;
-  pushUndo();
-  const tr = { id: uid('f'), videoId: S.videoId, name: o.name, color: drawer.color, style: o.style, cam: o.cam, w: drawer.width, pts: [] };
+  if (!F.pending.length) pushUndo();
+  const tr = { id: uid('f'), videoId: S.videoId, name: o.name, num: o.num, color: o.color, style: o.style, cam: o.cam, w: drawer.width, pts: [{ t: T, x: p.x, y: p.y, cx: 0, cy: 0 }] };
   S.project.tracks.push(tr);
-  startFollow(tr, p, box, false);
+  F.pending.push({ tr, p, box, cont: false });
+  F.pendT = T;
+  redrawFollow();
+  if (o.action === 'start') startFollow();
+  else toast('Weiteren Spieler im Bild antippen – oder „Verfolgen starten“.', 3500);
 }
 
-function startFollow(tr, p, box, cont) {
+// Gewählte, noch nicht gestartete Spieler verwerfen
+function clearPending() {
+  for (const q of F.pending) if (!q.cont) S.project.tracks = S.project.tracks.filter((x) => x !== q.tr);
+  F.pending = [];
+  redrawFollow();
+}
+
+function startFollow() {
+  if (F.running || !F.pending.length) return;
+  pause();
   const T = video.currentTime;
-  const cam = cont ? trackAt(tr, T) : null;
-  if (cont) trimTrack(tr, T);
+  if (Math.abs(T - F.pendT) > 0.02) { clearPending(); toast('Das Video wurde verschoben – bitte die Spieler neu antippen.'); return; }
   if (!F.tracker) F.tracker = new Tracker(video);
-  let pt;
-  try { pt = F.tracker.init(p, box, cam, tr.cam !== false); } catch (e) {
+  const camOn = (S.settings.follow || {}).cam !== false;
+  const items = [];
+  try {
+    F.tracker.start(camOn);
+    for (const q of F.pending) {
+      const tr = q.tr;
+      const cam = q.cont ? trackAt(tr, T) : null;
+      if (q.cont) trimTrack(tr, T); else tr.pts = [];
+      tr.cam = camOn;
+      const pt = F.tracker.place(tr.id, q.p, q.box, cam);
+      tr.pts.push({ t: T, x: pt.x, y: pt.y, cx: pt.cx, cy: pt.cy });
+      items.push(tr);
+    }
+  } catch (e) {
     console.error(e);
-    if (!tr.pts.length) S.project.tracks = S.project.tracks.filter((x) => x !== tr);
+    clearPending();
     toast('Follow ist mit diesem Video leider nicht möglich.');
     return;
   }
-  tr.pts.push({ t: T, x: pt.x, y: pt.y, cx: pt.cx, cy: pt.cy });
-  Object.assign(F, { running: true, track: tr, ms: 0, slowed: false, lost: false, catchUp: false, lastBar: '', oldRate: video.playbackRate || 1 });
+  F.pending = [];
+  Object.assign(F, { running: true, items, lost: new Set(), sel: null, lastT: T, startT: T, ms: 0, slowed: false, catchUp: false, lastBar: '', oldRate: video.playbackRate || 1 });
   video.playbackRate = Math.min(F.oldRate, 0.5);
-  renderFollowBar();
-  renderTracks(true);
+  redrawFollow();
   if (video.requestVideoFrameCallback) F.cb = video.requestVideoFrameCallback(onFollowFrame);
   play();
 }
 
-// Korrektur: Spieler neu antippen (auch nach „verloren“)
+// Korrektur: Spieler neu antippen (auch nach „verloren“). Welcher? Der oben gewählte,
+// sonst der verlorene, sonst der, dessen Kreuz am nächsten liegt.
 function correctFollow(p, box) {
-  const tr = F.track, T = video.currentTime;
+  let tr = F.items.find((t) => t.id === F.sel) || F.items.find((t) => F.lost.has(t.id));
+  if (!tr) {
+    let bd = Infinity;
+    for (const t of F.items) {
+      const q = F.tracker.pos(t.id);
+      const d = q ? Math.hypot(q.x - p.x, (q.y - p.y) * 0.5625) : Infinity;
+      if (d < bd) { bd = d; tr = t; }
+    }
+  }
+  if (!tr) return;
+  const T = video.currentTime;
   const cam = trackAt(tr, T) || { cx: 0, cy: 0 };
   trimTrack(tr, T);
-  const tk = F.tracker;
-  const pt = tk.init(p, box || { w: tk.pw / tk.W, h: tk.ph / tk.H }, cam, tr.cam !== false);
+  const pt = F.tracker.place(tr.id, p, box, cam);
   tr.pts.push({ t: T, x: pt.x, y: pt.y, cx: pt.cx, cy: pt.cy });
-  F.lost = false; F.lastBar = '';
-  renderFollowBar();
-  renderTracks(true);
-  if (video.paused) play();
+  F.lost.delete(tr.id);
+  F.sel = null;
+  redrawFollow();
+  if (video.paused && !F.lost.size) play();
 }
 
 function onFollowFrame(now, meta) {
@@ -695,29 +761,39 @@ function onFollowFrame(now, meta) {
 }
 
 function followStep(t) {
-  const tr = F.track, last = tr.pts[tr.pts.length - 1];
-  if (!last || F.lost || F.catchUp || t <= last.t + 0.001) return;
-  if (t - last.t > 0.6) {
+  if (!F.running || F.catchUp || t <= F.lastT + 0.001) return;
+  if (F.lost.size && F.lost.size >= F.items.length) return;
+  if (t - F.lastT > 0.6) {
     // Gerät kam nicht hinterher (Bilder übersprungen): zurück zum letzten Bild, langsamer weiter
     pause();
     F.catchUp = true;
     if (video.playbackRate > 0.25) { video.playbackRate = 0.25; F.slowed = true; }
-    video.currentTime = last.t;
+    video.currentTime = F.lastT;
     return;
   }
   const q = performance.now();
-  let r;
-  try { r = F.tracker.step((t - last.t) * fps()); } catch (e) { console.error(e); finishFollow(); return; }
+  let res;
+  try { res = F.tracker.step((t - F.lastT) * fps(), F.lost); } catch (e) { console.error(e); finishFollow(); return; }
   const ms = performance.now() - q;
   F.ms = F.ms ? F.ms * 0.85 + ms * 0.15 : ms;
-  tr.pts.push({ t, x: r.x, y: r.y, cx: r.cx, cy: r.cy });
-  if (r.lost) {
+  F.lastT = t;
+  const nowLost = [];
+  for (const tr of F.items) {
+    const r = res[tr.id];
+    if (!r) continue;
+    tr.pts.push({ t, x: r.x, y: r.y, cx: r.cx, cy: r.cy });
+    if (r.lost) {
+      tr.pts.splice(Math.max(1, tr.pts.length - 5)); // die letzten Bilder waren nur geschätzt
+      F.lost.add(tr.id);
+      nowLost.push(tr);
+    }
+  }
+  if (nowLost.length) {
     pause();
-    // die letzten Bilder waren nur geschätzt
-    tr.pts.splice(Math.max(1, tr.pts.length - 5));
-    F.lost = true; F.lastBar = '';
+    F.lastBar = '';
     renderFollowBar();
-    toast('Spieler verloren – tippe ihn im Bild an, dann geht es weiter. Oder „Fertig“.', 5000);
+    const names = nowLost.map((x) => followLabel(x)).join(', ');
+    toast(`${esc(names)} verloren – im Bild antippen, dann geht es weiter. Oder oben ✕: ohne ${nowLost.length > 1 ? 'sie' : 'ihn'} weiter.`, 5000);
   }
   // Gerät zu langsam für jedes Bild: noch langsamer abspielen
   const frameMs = 1000 / fps() / (video.playbackRate || 1);
@@ -729,43 +805,65 @@ function followStep(t) {
 }
 
 video.addEventListener('seeked', () => {
-  if (!F.running) return;
-  const tr = F.track, T = video.currentTime, last = tr.pts[tr.pts.length - 1];
-  if (!last) return;
-  if (F.catchUp) { F.catchUp = false; if (Math.abs(T - last.t) < 0.05) { play(); return; } }
-  if (T < last.t - 0.001) {
+  const T = video.currentTime;
+  if (!F.running) {
+    if (F.pending.length && Math.abs(T - F.pendT) > 0.02) { clearPending(); toast('Auswahl verworfen – das Video wurde verschoben.', 2500); }
+    return;
+  }
+  if (F.catchUp) { F.catchUp = false; if (Math.abs(T - F.lastT) < 0.05) { play(); return; } }
+  if (T < F.lastT - 0.001) {
     // zurückgespult: ab hier neu verfolgen
-    if (T < tr.pts[0].t) { finishFollow(); return; }
-    const c = trackAt(tr, T);
-    trimTrack(tr, T);
-    const tk = F.tracker;
-    tk.init({ x: c.x, y: c.y }, null, c, tr.cam !== false, true);
-    tr.pts.push({ t: T, x: c.x, y: c.y, cx: c.cx, cy: c.cy });
-    F.lost = false; F.lastBar = '';
-    renderFollowBar();
-    renderTracks(true);
-  } else if (T > last.t + 0.001) {
-    if (T - last.t <= 0.3 && video.paused && !F.lost) followStep(T); // Bild für Bild weiter
-    else if (T - last.t > 0.3) finishFollow();
+    if (T < F.startT - 0.001) { finishFollow(); return; }
+    F.tracker.resync();
+    for (const tr of F.items) {
+      const c = trackAt(tr, T);
+      if (!c) continue;
+      trimTrack(tr, T);
+      F.tracker.place(tr.id, { x: c.x, y: c.y }, null, c, true);
+      tr.pts.push({ t: T, x: c.x, y: c.y, cx: c.cx, cy: c.cy });
+    }
+    F.lastT = T;
+    F.lost.clear();
+    redrawFollow();
+  } else if (T > F.lastT + 0.001) {
+    if (T - F.lastT <= 0.3 && video.paused && !F.lost.size) followStep(T); // Bild für Bild weiter
+    else if (T - F.lastT > 0.3) finishFollow();
   }
 });
 video.addEventListener('ended', () => finishFollow());
+video.addEventListener('play', () => {
+  // Abspielen mit gewählten Spielern = Verfolgen starten
+  if (!F.running && F.pending.length) { video.pause(); startFollow(); }
+});
+
+// Einen Spieler nicht mehr verfolgen, die anderen laufen weiter
+function stopFollowOne(tr) {
+  F.items = F.items.filter((x) => x !== tr);
+  F.tracker.remove(tr.id);
+  F.lost.delete(tr.id);
+  if (F.sel === tr.id) F.sel = null;
+  if (tr.pts.length < 3) S.project.tracks = S.project.tracks.filter((x) => x !== tr);
+  if (!F.items.length) { finishFollow(); return; }
+  redrawFollow();
+  if (video.paused && !F.lost.size) play();
+}
 
 function finishFollow() {
-  if (!F.running) return;
-  F.running = false; F.lost = false; F.catchUp = false;
+  if (!F.running) { if (F.pending.length) clearPending(); return; }
+  F.running = false; F.lost.clear(); F.catchUp = false; F.sel = null;
   if (F.cb && video.cancelVideoFrameCallback) video.cancelVideoFrameCallback(F.cb);
   F.cb = 0;
   video.playbackRate = F.oldRate || 1;
-  const tr = F.track;
-  F.track = null; F.lastBar = '';
-  if (tr && S.project) {
-    if (tr.pts.length < 3) S.project.tracks = S.project.tracks.filter((x) => x !== tr);
-    else toast(`Laufweg „${esc(tr.name || 'Follow')}“ gespeichert.`, 2500);
+  const items = F.items;
+  F.items = [];
+  if (S.project) {
+    const kept = items.filter((tr) => tr.pts.length >= 3);
+    S.project.tracks = S.project.tracks.filter((x) => !items.includes(x) || kept.includes(x));
+    if (kept.length === 1) toast(`Laufweg „${esc(followLabel(kept[0]))}“ gespeichert.`, 2500);
+    else if (kept.length > 1) toast(`${kept.length} Laufwege gespeichert.`, 2500);
     saveProject();
   }
-  renderTracks(true);
-  renderFollowBar();
+  redrawFollow();
 }
 
 function renderFollowBar() {
@@ -773,50 +871,138 @@ function renderFollowBar() {
   const show = drawer.tool === 'follow' && S.view === 'analyse';
   bar.classList.toggle('hidden', !show);
   if (!show) { F.lastBar = ''; return; }
-  const T = video.currentTime || 0;
-  const vis = F.running ? [] : tracksFor(S.videoId).filter((t) => trackVisible(t, T));
-  const key = (F.running ? 'r' + F.track.id + (F.lost ? 'L' : '') : 'i' + (video.paused ? 'p' : '')) + vis.map((t) => t.id + t.style).join(',');
+  const T = video.currentTime;
+  const vis = F.running || F.pending.length ? [] : tracksFor(S.videoId).filter((t) => trackVisible(t, T));
+  const sig = (t) => t.id + t.style + t.color + (t.num || '') + (t.name || '');
+  const key = F.running ? 'r' + F.items.map(sig).join(',') + '|' + [...F.lost].join(',') + '|' + F.sel
+    : F.pending.length ? 'p' + F.pending.map((q) => sig(q.tr)).join(',')
+      : 'i' + (video.paused ? 'p' : '') + vis.map(sig).join(',');
   if (key === F.lastBar) return;
   F.lastBar = key;
-  bar.innerHTML = '';
+  bar.textContent = '';
+  const chip = (t, extra = {}) => el('span', { class: 'ft' + (extra.cls || ''), style: { borderLeftColor: t.color }, title: extra.title || '', onclick: extra.onclick }, [
+    el('i', { class: 'fdot', style: { background: t.color } }),
+    el('b', { text: followLabel(t) }),
+    ...(extra.buttons || [])
+  ]);
+  const xBtn = (title, fn) => el('button', { class: 'btn small', text: '✕', title, onclick: (e) => { e.stopPropagation(); fn(); } });
+
   if (F.running) {
-    const n = esc(F.track.name || 'Spieler');
-    bar.append(el('span', { class: 'dot' }),
-      el('span', { html: F.lost ? `<b>${n}</b> verloren – tippe ihn im Bild an` : `Follow <b>${n}</b> – liegt das Kreuz daneben, tippe auf den Spieler` }),
-      el('button', { class: 'btn small primary', text: 'Fertig', onclick: (e) => { e.stopPropagation(); finishFollow(); } }));
+    bar.append(el('span', { class: 'dot' }));
+    const lost = F.items.filter((t) => F.lost.has(t.id));
+    const selT = F.items.find((t) => t.id === F.sel);
+    let text;
+    if (selT) text = `<b>${esc(followLabel(selT))}</b>: jetzt im Bild auf den Spieler tippen`;
+    else if (lost.length) text = `<b>${esc(lost.map(followLabel).join(', '))}</b> verloren – im Bild antippen`;
+    else if (F.items.length > 1) text = 'Liegt ein Kreuz daneben: Spieler hier wählen, dann im Bild antippen';
+    else text = `Follow <b>${esc(followLabel(F.items[0]))}</b> – liegt das Kreuz daneben, tippe auf den Spieler`;
+    bar.append(el('span', { html: text }));
+    for (const t of F.items) {
+      bar.append(chip(t, {
+        cls: (F.lost.has(t.id) ? ' lost' : '') + (F.sel === t.id ? ' sel' : ''),
+        title: 'Antippen, dann im Bild auf den Spieler tippen (Korrektur)',
+        onclick: (e) => { e.stopPropagation(); F.sel = F.sel === t.id ? null : t.id; if (F.sel) pause(); F.lastBar = ''; renderFollowBar(); },
+        buttons: F.items.length > 1 ? [xBtn('Diesen Spieler nicht mehr verfolgen', () => stopFollowOne(t))] : []
+      }));
+    }
+    bar.append(el('button', { class: 'btn small primary', text: 'Fertig', onclick: (e) => { e.stopPropagation(); finishFollow(); } }));
     return;
   }
-  bar.append(el('span', { text: vis.length ? 'Neuen Spieler antippen – oder ein Kreuz antippen, um ab hier weiter zu verfolgen' : (video.paused ? 'Spieler antippen (oder Rahmen um ihn ziehen)' : 'Video anhalten, dann Spieler antippen') }));
+
+  if (F.pending.length) {
+    bar.append(el('span', { text: `${F.pending.length} Spieler gewählt – weitere antippen oder starten` }));
+    for (const q of F.pending) {
+      bar.append(chip(q.tr, {
+        title: 'Name, Nummer, Farbe ändern',
+        onclick: (e) => { e.stopPropagation(); editFollow(q.tr); },
+        buttons: [xBtn('Nicht verfolgen', () => removePending(q.tr))]
+      }));
+    }
+    bar.append(el('button', { class: 'btn small primary', text: '▶ Verfolgen starten', onclick: (e) => { e.stopPropagation(); startFollow(); } }));
+    return;
+  }
+
+  bar.append(el('span', { text: vis.length ? 'Spieler antippen – oder ein Kreuz, um ab hier weiter zu verfolgen' : (video.paused ? 'Spieler antippen (oder Rahmen um ihn ziehen) – auch mehrere' : 'Video anhalten, dann Spieler antippen') }));
   for (const t of vis) {
-    bar.append(el('span', { class: 'ft', style: { borderLeftColor: t.color } }, [
-      el('b', { text: t.name || 'Follow' }),
-      el('button', { class: 'btn small', text: t.style === 'tail' ? 'Schweif' : 'Ganzer Weg', title: 'Darstellung umschalten', onclick: (e) => {
-        e.stopPropagation();
-        t.style = t.style === 'tail' ? 'full' : 'tail';
-        saveProject(); F.lastBar = ''; renderFollowBar(); renderTracks(true);
-      } }),
-      el('button', { class: 'btn small', text: '✕', title: 'Laufweg löschen', onclick: async (e) => {
-        e.stopPropagation();
-        if (!(await confirmBox(`Laufweg „${t.name || 'Follow'}“ löschen?`, '', 'Löschen'))) return;
-        pushUndo();
-        S.project.tracks = S.project.tracks.filter((x) => x !== t);
-        saveProject(); F.lastBar = ''; renderFollowBar(); renderTracks(true);
-      } })
-    ]));
+    bar.append(chip(t, {
+      title: 'Name, Nummer, Farbe ändern',
+      onclick: (e) => { e.stopPropagation(); editFollow(t); },
+      buttons: [
+        el('button', { class: 'btn small', text: t.style === 'tail' ? 'Schweif' : 'Ganzer Weg', title: 'Darstellung umschalten', onclick: (e) => {
+          e.stopPropagation();
+          t.style = t.style === 'tail' ? 'full' : 'tail';
+          saveProject(); redrawFollow();
+        } }),
+        xBtn('Laufweg löschen', async () => {
+          if (!(await confirmBox(`Laufweg „${followLabel(t)}“ löschen?`, '', 'Löschen'))) return;
+          pushUndo();
+          S.project.tracks = S.project.tracks.filter((x) => x !== t);
+          saveProject(); redrawFollow();
+        })
+      ]
+    }));
   }
 }
 
-function askFollow() {
+function removePending(tr) {
+  const q = F.pending.find((x) => x.tr === tr);
+  if (!q) return;
+  F.pending = F.pending.filter((x) => x !== q);
+  if (!q.cont) S.project.tracks = S.project.tracks.filter((x) => x !== tr);
+  redrawFollow();
+}
+
+// Name, Nummer, Farbe, Spur eines Laufwegs nachträglich ändern
+async function editFollow(t) {
+  const o = await askFollow({ tr: t });
+  if (!o) return;
+  if (o.action === 'delete') {
+    if (F.pending.some((q) => q.tr === t)) { removePending(t); return; }
+    if (!(await confirmBox(`Laufweg „${followLabel(t)}“ löschen?`, '', 'Löschen'))) return;
+    pushUndo();
+    S.project.tracks = S.project.tracks.filter((x) => x !== t);
+  } else {
+    Object.assign(t, { name: o.name, num: o.num, color: o.color, style: o.style });
+  }
+  saveProject();
+  redrawFollow();
+}
+
+// "17 Müller", "#17", "Müller" -> Nummer und Name trennen
+function splitPlayer(label) {
+  const m = String(label || '').trim().match(/^#?(\d{1,3})\b[\s.,:-]*(.*)$/);
+  return m ? { num: m[1], name: m[2].trim() } : { num: '', name: String(label || '').trim() };
+}
+
+// Fenster: Spieler (neu oder bearbeiten). opts.tr = vorhandener Laufweg, opts.color = Farbvorschlag
+function askFollow(opts = {}) {
   return new Promise((resolve) => {
-    const o = Object.assign({ style: 'full', cam: true }, S.settings.follow || {});
-    const inp = el('input', { type: 'text', placeholder: 'z. B. #17 oder Name' });
+    const edit = !!opts.tr;
+    const o = Object.assign({ style: 'full', cam: true }, S.settings.follow || {}, edit ? { style: opts.tr.style } : {});
+    const numInp = el('input', { type: 'text', placeholder: '17', maxlength: '3', class: 'num' });
+    const inp = el('input', { type: 'text', placeholder: 'Name (optional)' });
     inp.style.flex = '1';
+    if (edit) { numInp.value = opts.tr.num || ''; inp.value = opts.tr.name || ''; }
     // Vorschläge: Spieler aus dem Panel, zuerst die vom markierten Clip
     const p = panel();
     const sel = evById(S.selectedId);
     const fromClip = (sel?.desc || []).filter((d) => /spieler/i.test(d.g)).map((d) => d.v);
     const players = [...new Set([...fromClip, ...(p?.groups || []).filter((g) => /spieler/i.test(g.name)).flatMap((g) => g.items.map((i) => i.label))])];
-    if (fromClip.length) inp.value = fromClip[0];
+    const fill = (label) => { const s = splitPlayer(label); numInp.value = s.num; inp.value = s.name; };
+    if (!edit && fromClip.length) fill(fromClip[0]);
+
+    // Farbe: Farbfelder + freie Wahl
+    let color = edit ? opts.tr.color : (opts.color || FOLLOW_COLORS[0]);
+    const swatches = FOLLOW_COLORS.map((c) => el('button', { class: 'swatch', style: { background: c }, title: c, onclick: () => setColor(c) }));
+    const picker = el('input', { type: 'color', value: color, title: 'Andere Farbe', class: 'swatch-pick' });
+    picker.addEventListener('input', () => setColor(picker.value));
+    function setColor(c) {
+      color = c;
+      swatches.forEach((b, i) => b.classList.toggle('on', FOLLOW_COLORS[i].toLowerCase() === String(c).toLowerCase()));
+      if (picker.value !== c) picker.value = c;
+    }
+    setColor(color);
+
     let style = o.style;
     const styleBtns = [['full', 'Ganzer Weg bleibt stehen'], ['tail', 'Kurzer Schweif']].map(([v, n]) => {
       const b = el('button', { class: 'btn small' + (v === style ? ' primary' : ''), text: n, onclick: () => {
@@ -827,27 +1013,34 @@ function askFollow() {
     const cb = el('input', { type: 'checkbox', checked: o.cam !== false });
     let done = false;
     const finish = (v) => { if (done) return; done = true; closeModal._onClose = null; closeModal(); resolve(v); };
-    const ok = () => {
-      S.settings.follow = { style, cam: cb.checked }; saveSettings();
-      finish({ name: inp.value.trim(), style, cam: cb.checked });
+    const ok = (action) => {
+      if (!edit) { S.settings.follow = { style, cam: cb.checked }; saveSettings(); }
+      finish({ name: inp.value.trim(), num: numInp.value.trim().replace(/^#/, '').slice(0, 3), color, style, cam: cb.checked, action });
     };
-    inp.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') { e.preventDefault(); ok(); }
+    for (const x of [inp, numInp]) x.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); ok(edit ? 'save' : 'start'); }
       if (e.key === 'Escape') finish(null);
     });
     openModal(el('div', { class: 'follow-dlg' }, [
-      el('h2', { text: '⌖ Follow: Spieler verfolgen' }),
-      el('p', { class: 'muted small', text: 'TAGGO verfolgt den angetippten Spieler, während das Video langsam läuft, und zeichnet seinen Laufweg. Liegt das Kreuz einmal daneben: einfach auf den Spieler tippen. Zum Beenden „Fertig“ oder Esc.' }),
-      el('div', { class: 'row' }, [el('span', { class: 'muted', text: 'Name' }), inp]),
-      players.length ? el('div', { class: 'chips' }, players.map((n) => el('button', { class: 'chip', text: n, onclick: () => { inp.value = n; } }))) : null,
-      el('div', { class: 'row' }, [el('span', { class: 'muted', text: 'Spur' }), ...styleBtns]),
-      el('label', { class: 'row' }, [cb, el('span', { text: 'Kamera schwenkt mit – Bewegung ausgleichen (bei fester Kamera ausschalten)' })]),
-      el('div', { class: 'actions' }, [
+      el('h2', { text: edit ? '⌖ Laufweg bearbeiten' : '⌖ Follow: Spieler verfolgen' }),
+      edit ? null : el('p', { class: 'muted small', text: 'Du kannst mehrere Spieler wählen: „+ Weiterer Spieler“ und den nächsten im Bild antippen. Mit „Verfolgen starten“ laufen alle gleichzeitig. Liegt ein Kreuz daneben: einfach auf den Spieler tippen.' }),
+      el('div', { class: 'row' }, [el('span', { class: 'muted lbl', text: 'Nummer' }), numInp, el('span', { class: 'muted small', text: 'erscheint als Schild am Kreuz' })]),
+      el('div', { class: 'row' }, [el('span', { class: 'muted lbl', text: 'Name' }), inp]),
+      players.length ? el('div', { class: 'chips' }, players.map((n) => el('button', { class: 'chip', text: n, onclick: () => fill(n) }))) : null,
+      el('div', { class: 'row' }, [el('span', { class: 'muted lbl', text: 'Farbe' }), ...swatches, picker]),
+      el('div', { class: 'row' }, [el('span', { class: 'muted lbl', text: 'Spur' }), ...styleBtns]),
+      edit ? null : el('label', { class: 'row' }, [cb, el('span', { text: 'Kamera schwenkt mit – Bewegung ausgleichen (bei fester Kamera ausschalten)' })]),
+      el('div', { class: 'actions' }, edit ? [
+        el('button', { class: 'btn danger', text: 'Löschen', onclick: () => finish({ action: 'delete' }) }),
         el('button', { class: 'btn', text: 'Abbrechen', onclick: () => finish(null) }),
-        el('button', { class: 'btn primary', text: 'Verfolgen starten', onclick: ok })
+        el('button', { class: 'btn primary', text: 'Speichern', onclick: () => ok('save') })
+      ] : [
+        el('button', { class: 'btn', text: 'Abbrechen', onclick: () => finish(null) }),
+        el('button', { class: 'btn', text: '+ Weiterer Spieler', title: 'Diesen Spieler merken und den nächsten antippen', onclick: () => ok('add') }),
+        el('button', { class: 'btn primary', text: F.pending.length ? `Alle ${F.pending.length + 1} verfolgen` : 'Verfolgen starten', onclick: () => ok('start') })
       ])
     ]));
-    setTimeout(() => inp.focus(), 30);
+    setTimeout(() => (edit ? inp : numInp).focus(), 30);
     closeModal._onClose = () => { if (!done) { done = true; resolve(null); } };
   });
 }
@@ -1516,7 +1709,7 @@ window.addEventListener('keydown', (e) => {
     case 'End': seek(duration()); break;
     case '[': setSpeed(-1); break;
     case ']': setSpeed(1); break;
-    case 'Enter': if (S.selectedId) playClip(S.selectedId); break;
+    case 'Enter': if (!F.running && F.pending.length) startFollow(); else if (S.selectedId) playClip(S.selectedId); break;
     case 'Delete':
       if (drawer.tool === 'select' && drawer.deleteSelected()) break;
       deleteSelectedClip();
@@ -1555,7 +1748,7 @@ $('#btnHelp').addEventListener('click', async () => {
     ['Vergleich', '▶︎ Beide starten = beide Videos gleichzeitig, ⟲ Startpunkte = beide zurück auf den Startpunkt'],
     ['⚙ Einstellungen', 'Hell oder Dunkel, Lizenz anzeigen und ändern'],
     ['Textfeld', 'Werkzeug T: ins Video klicken = neues Textfeld, auf ein Textfeld klicken = bearbeiten'],
-    ['Follow ⌖', 'Video anhalten, Spieler antippen (oder Rahmen um ihn ziehen): TAGGO verfolgt ihn und zeichnet seinen Laufweg. Kreuz daneben = auf den Spieler tippen. Esc = fertig'],
+    ['Follow ⌖', 'Video anhalten, Spieler antippen (oder Rahmen ziehen), Nummer/Farbe wählen. Mehrere: „+ Weiterer Spieler“, dann Verfolgen starten (Enter). Kreuz daneben = Spieler oben wählen und antippen. Esc = fertig'],
     ['Panel-Tasten', 'Jeder Tag-Button kann eine eigene Taste haben (Tag-Panels → Bearbeiten). Panel-Tasten haben Vorrang.']
   ];
   openModal(el('div', {}, [

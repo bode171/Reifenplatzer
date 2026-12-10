@@ -37,14 +37,24 @@ export function trackAt(tr, T) {
   return { t: T, x: lerp(a.x, b.x, f), y: lerp(a.y, b.y, f), cx: lerp(a.cx, b.cx, f), cy: lerp(a.cy, b.cy, f), i };
 }
 
+// Schwarz oder Weiß – was auf dieser Farbe besser lesbar ist
+function textOn(hex) {
+  const h = String(hex || '#888').replace('#', '');
+  const f = h.length === 3 ? h.split('').map((c) => c + c).join('') : h.padEnd(6, '0');
+  const r = parseInt(f.slice(0, 2), 16), g = parseInt(f.slice(2, 4), 16), b = parseInt(f.slice(4, 6), 16);
+  return (r * 299 + g * 587 + b * 114) / 1000 > 150 ? '#111' : '#fff';
+}
+
 function hexToRgba(hex, a) {
   const h = String(hex || '#ffffff').replace('#', '');
   const f = h.length === 3 ? h.split('').map((c) => c + c).join('') : h.padEnd(6, '0');
   return `rgba(${parseInt(f.slice(0, 2), 16)},${parseInt(f.slice(2, 4), 16)},${parseInt(f.slice(4, 6), 16)},${a})`;
 }
 
-// Fadenkreuz-Symbol mit Namen
-function drawMarker(ctx, x, y, k, color, name, running) {
+// Fadenkreuz-Symbol mit Namen daneben – oder mit Nummernschild direkt am Kreuz
+// (das Kreuz bleibt in der Mitte offen, damit der Spieler sichtbar bleibt)
+function drawMarker(ctx, x, y, k, color, name, running, num) {
+  num = String(num || '').trim().slice(0, 3);
   const r = 15 * k;
   ctx.save();
   ctx.lineCap = 'round';
@@ -61,6 +71,24 @@ function drawMarker(ctx, x, y, k, color, name, running) {
   ctx.stroke();
   ctx.fillStyle = color;
   ctx.beginPath(); ctx.arc(x, y, Math.max(1.5, 2.6 * k), 0, Math.PI * 2); ctx.fill();
+  if (num) {
+    // rundes Schild in der Spielerfarbe, oben rechts am Kreis
+    const size = Math.max(9, (num.length > 2 ? 13 : 16) * k);
+    const br = Math.max(8, 13 * k);
+    const bx = x + r * 0.95, by = y - r * 0.95;
+    ctx.beginPath(); ctx.arc(bx, by, br, 0, Math.PI * 2); ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.lineWidth = Math.max(1, 1.5 * k);
+    ctx.strokeStyle = 'rgba(0,0,0,0.55)';
+    ctx.stroke();
+    ctx.fillStyle = textOn(color);
+    ctx.font = `800 ${size}px "Segoe UI", system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(num, bx, by + size * 0.06);
+    ctx.textAlign = 'start';
+    name = '';   // Nummer am Kreuz ersetzt den Namen daneben
+  }
   if (running) {
     ctx.strokeStyle = 'rgba(255,255,255,0.85)';
     ctx.lineWidth = Math.max(1, 1.2 * k);
@@ -87,10 +115,12 @@ function drawMarker(ctx, x, y, k, color, name, running) {
 }
 
 // Alle Spuren zum Zeitpunkt T zeichnen. rect = Videobild-Bereich in Pixeln.
-export function drawTracks(ctx, tracks, T, rect, runningId = null) {
+// running = Spuren, die gerade verfolgt werden (Set der IDs): immer zeigen, gestrichelter Ring
+export function drawTracks(ctx, tracks, T, rect, running = null) {
   const k = rect.h / REF_H;
+  const isRunning = (id) => !!running && running.has(id);
   for (const tr of tracks || []) {
-    if (!trackVisible(tr, T) && tr.id !== runningId) continue;
+    if (!trackVisible(tr, T) && !isRunning(tr.id)) continue;
     const cur = trackAt(tr, T);
     if (!cur) continue;
     const pts = tr.pts;
@@ -128,7 +158,7 @@ export function drawTracks(ctx, tracks, T, rect, runningId = null) {
     }
     ctx.restore();
     const c = P(cur);
-    drawMarker(ctx, c.x, c.y, k, tr.color, tr.name, tr.id === runningId);
+    drawMarker(ctx, c.x, c.y, k, tr.color, tr.name, isRunning(tr.id), tr.num);
   }
 }
 
@@ -152,8 +182,9 @@ export function trimTrack(tr, T) {
 
 // ------------------------------------------------------------------ Verfolgung
 // Arbeitet auf einer verkleinerten Kopie des Videobilds (640 px breit).
-// Spieler: Vorlagenvergleich (Farbe), Suche um die vorhergesagte Position.
-// Kamera: Verschiebung des ganzen Bildes zwischen zwei Bildern (Graustufen, 160/320 px).
+// Kamera: Verschiebung des ganzen Bildes zwischen zwei Bildern (Graustufen, 160/320 px) – einmal für alle.
+// Spieler: je Spieler ein Vorlagenvergleich (Farbe), Suche um die vorhergesagte Position.
+// Mehrere Spieler werden im selben Durchlauf verfolgt.
 const WW = 640;
 
 export class Tracker {
@@ -161,6 +192,7 @@ export class Tracker {
     this.video = video;
     this.cs = document.createElement('canvas');
     this.gs = this.cs.getContext('2d', { willReadFrequently: true });
+    this.targets = new Map();
   }
 
   _dims() {
@@ -197,8 +229,8 @@ export class Tracker {
     return { g2, W2, H2, g4, W4, H4 };
   }
 
-  _patch(r, cx, cy) {
-    const { pw, ph } = this, W = this.W, H = this.H;
+  _patch(g, r, cx, cy) {
+    const { pw, ph } = g, W = this.W, H = this.H;
     const out = new Float32Array(pw * ph * 3);
     const x0 = Math.round(cx - pw / 2), y0 = Math.round(cy - ph / 2);
     let k = 0;
@@ -214,9 +246,9 @@ export class Tracker {
     return out;
   }
 
-  // Gewichteter mittlerer Farbunterschied der Vorlage an Position (cx, cy); step = jeden n-ten Pixel
-  _score(r, cx, cy, step) {
-    const { pw, ph, tpl, wt } = this, W = this.W, H = this.H, d = r.d, rw = r.rw, rh = r.rh;
+  // Gewichteter mittlerer Farbunterschied der Vorlage von Spieler g an Position (cx, cy); step = jeden n-ten Pixel
+  _score(g, r, cx, cy, step) {
+    const { pw, ph, tpl, wt } = g, W = this.W, H = this.H, d = r.d, rw = r.rw, rh = r.rh;
     const x0 = Math.round(cx - pw / 2), y0 = Math.round(cy - ph / 2);
     let s = 0, n = 0, c = 0;
     for (let y = 0; y < ph; y += step) {
@@ -239,19 +271,21 @@ export class Tracker {
 
   // Verschiebung des Bildinhalts zwischen zwei Graustufenbildern (in Pixeln der Auflösung von a)
   // reg = untersuchter Bereich { x0, y0, x1, y1 } (optional, sonst ganzes Bild mit Rand)
-  _shift(a, b, W, H, cx, cy, range, step, skip, reg) {
+  // skips = Bereiche, die nicht zählen (dort sind die verfolgten Spieler, die sich selbst bewegen)
+  _shift(a, b, W, H, cx, cy, range, step, skips, reg) {
     let best = Infinity, bx = cx, by = cy;
     const scores = new Map();
     const m = range + 2;
     const X0 = reg ? Math.max(m, reg.x0) : m, X1 = reg ? Math.min(W - m, reg.x1) : W - m;
     const Y0 = reg ? Math.max(m, reg.y0) : m, Y1 = reg ? Math.min(H - m, reg.y1) : H - m;
+    const inSkip = (x, y) => { for (const s of skips) if (x > s.x1 && x < s.x2 && y > s.y1 && y < s.y2) return true; return false; };
     for (let dy = cy - range; dy <= cy + range; dy++) for (let dx = cx - range; dx <= cx + range; dx++) {
       let s = 0, n = 0;
       for (let y = Y0; y < Y1; y += step) {
         const yb = y + dy;
         if (yb < 0 || yb >= H) continue;
         for (let x = X0; x < X1; x += step) {
-          if (skip && x > skip.x1 && x < skip.x2 && y > skip.y1 && y < skip.y2) continue;
+          if (skips.length && inSkip(x, y)) continue;
           const xb = x + dx;
           if (xb < 0 || xb >= W) continue;
           s += Math.abs(a[y * W + x] - b[yb * W + xb]); n++;
@@ -270,51 +304,82 @@ export class Tracker {
     return { dx: fx, dy: fy, ix: bx, iy: by, score: best };
   }
 
-  // Start (oder Neustart nach Korrektur). p = Spielerposition 0..1, box = Rahmengröße 0..1 (optional)
-  init(p, box, cam, camOn, keepTemplate = false) {
+  // Neuer Durchlauf ab dem aktuellen Videobild. camOn = Kamerabewegung ausgleichen
+  start(camOn) {
     this._dims();
-    const fr = this._frame();
+    this.targets.clear();
+    this.camOn = !!camOn;
+    this.acc = { cx: 0, cy: 0 };   // Kamerabewegung seit Start des Durchlaufs
+    this.fr = this._frame();
+    this.prev = this.camOn ? this._small(this.fr) : null;
+  }
+
+  // Nach Zurückspulen o. Ä.: Bild neu holen, Spieler behalten (Positionen setzt place())
+  resync() {
+    this._dims();
+    this.fr = this._frame();
+    this.prev = this.camOn ? this._small(this.fr) : null;
+  }
+
+  // Spieler hinzufügen bzw. neu setzen (Korrektur). p = Position 0..1, box = Rahmengröße 0..1 (optional),
+  // cam = Kamera-Summe der Spur an dieser Stelle (damit eine fortgesetzte Spur nahtlos weitergeht)
+  place(id, p, box, cam, keepTemplate = false) {
+    this._dims();
+    const fr = this.fr = this._frame();
     const W = this.W, H = this.H;
-    if (!keepTemplate || !this.tpl) {
-      const bw = box && box.w > 0.01 ? box.w * W : H * 0.075;
-      const bh = box && box.h > 0.01 ? box.h * H : H * 0.11;
-      this.pw = Math.max(10, Math.min(110, Math.round(bw)));
-      this.ph = Math.max(12, Math.min(140, Math.round(bh)));
+    const old = this.targets.get(id);
+    const g = old && keepTemplate ? old : { id };
+    if (!(old && keepTemplate)) {
+      const bw = box && box.w > 0.01 ? box.w * W : (old ? old.pw : H * 0.075);
+      const bh = box && box.h > 0.01 ? box.h * H : (old ? old.ph : H * 0.11);
+      g.pw = Math.max(10, Math.min(110, Math.round(bw)));
+      g.ph = Math.max(12, Math.min(140, Math.round(bh)));
     }
-    this.x = p.x * W; this.y = p.y * H;
-    if (!keepTemplate || !this.tpl) {
-      this.tpl = this._patch(fr, this.x, this.y);
+    g.x = p.x * W; g.y = p.y * H;
+    if (!(old && keepTemplate)) {
+      g.tpl = this._patch(g, fr, g.x, g.y);
       // Mitte zählt mehr als der Rand (am Rand ist meist Eis/Hintergrund)
-      this.wt = new Float32Array(this.pw * this.ph);
-      for (let y = 0; y < this.ph; y++) for (let x = 0; x < this.pw; x++) {
-        const dx = (x + 0.5 - this.pw / 2) / (this.pw / 2), dy = (y + 0.5 - this.ph / 2) / (this.ph / 2);
-        this.wt[y * this.pw + x] = Math.exp(-(dx * dx + dy * dy) * 1.6);
+      g.wt = new Float32Array(g.pw * g.ph);
+      for (let y = 0; y < g.ph; y++) for (let x = 0; x < g.pw; x++) {
+        const dx = (x + 0.5 - g.pw / 2) / (g.pw / 2), dy = (y + 0.5 - g.ph / 2) / (g.ph / 2);
+        g.wt[y * g.pw + x] = Math.exp(-(dx * dx + dy * dy) * 1.6);
       }
     }
-    this.vx = 0; this.vy = 0;
-    this.cam = { cx: cam ? cam.cx : 0, cy: cam ? cam.cy : 0 };
-    this.camOn = !!camOn;
-    this.prev = this.camOn ? this._small(fr) : null;
-    this.avg = null;
-    this.lostCount = 0;
-    return { x: p.x, y: p.y, cx: this.cam.cx, cy: this.cam.cy };
+    g.vx = 0; g.vy = 0;
+    g.avg = null;
+    g.lostCount = 0;
+    // Ausgabe-Kamera = Basis der Spur + Bewegung seit Start des Durchlaufs
+    g.base = { cx: (cam ? cam.cx : 0) - this.acc.cx, cy: (cam ? cam.cy : 0) - this.acc.cy };
+    this.targets.set(id, g);
+    if (this.camOn) this.prev = this._small(fr);
+    return { x: p.x, y: p.y, cx: g.base.cx + this.acc.cx, cy: g.base.cy + this.acc.cy };
   }
+
+  remove(id) { this.targets.delete(id); }
+  has(id) { return this.targets.has(id); }
+  // Position eines Spielers jetzt (0..1)
+  pos(id) { const g = this.targets.get(id); return g ? { x: g.x / this.W, y: g.y / this.H } : null; }
 
   // Nächstes Videobild verarbeiten. gap = wie viele Bilder seit dem letzten Schritt vergangen sind
   // (auf langsamen Geräten werden Bilder übersprungen: dann weiter vorhersagen und größer suchen)
-  step(gap = 1) {
+  // skip = Spieler, die gerade nicht gesucht werden (z. B. verloren)
+  // Ergebnis: { id: { x, y, cx, cy, score, lost } }
+  step(gap = 1, skip = null) {
     gap = Math.max(1, Math.min(20, gap));
     this._dims();
     const W = this.W, H = this.H;
-    const fr = this._frame();
+    const fr = this.fr = this._frame();
     const f = this.camOn ? this._small(fr) : null;
+    const list = [...this.targets.values()];
     // 1) Kamerabewegung (Bildinhalt verschiebt sich um dx, dy)
     let camDx = 0, camDy = 0;
     if (f && this.prev && this.prev.W4 === f.W4) {
-      const r4 = 0.5 * (this.pw + 8) / 4, r2 = r4 * 2;
-      const sk4 = { x1: this.x / 4 - r4, x2: this.x / 4 + r4, y1: this.y / 4 - r4 * 1.4, y2: this.y / 4 + r4 * 1.4 };
-      const c = this._shift(this.prev.g4, f.g4, f.W4, f.H4, 0, 0, Math.min(24, Math.round(6 + 3 * gap)), 2, sk4);
-      const sk2 = { x1: this.x / 2 - r2, x2: this.x / 2 + r2, y1: this.y / 2 - r2 * 1.4, y2: this.y / 2 + r2 * 1.4 };
+      const sk = (s) => list.map((g) => {
+        const r = 0.5 * (g.pw + 8) / s;
+        return { x1: g.x / s - r, x2: g.x / s + r, y1: g.y / s - r * 1.4, y2: g.y / s + r * 1.4 };
+      });
+      const c = this._shift(this.prev.g4, f.g4, f.W4, f.H4, 0, 0, Math.min(24, Math.round(6 + 3 * gap)), 2, sk(4));
+      const sk2 = sk(2);
       // Feinabgleich in 4×3 Bereichen, davon der Median: andere Spieler, die sich bewegen,
       // verfälschen nur einzelne Bereiche
       const a = this.prev.g2, b = f.g2, W2 = f.W2, H2 = f.H2;
@@ -336,48 +401,61 @@ export class Tracker {
       // kleine Zitterbewegungen nicht aufsummieren
       if (Math.abs(camDx) < 0.3) camDx = 0;
       if (Math.abs(camDy) < 0.3) camDy = 0;
-      this.cam.cx += camDx / W; this.cam.cy += camDy / H;
+      this.acc.cx += camDx / W; this.acc.cy += camDy / H;
     }
     this.prev = f;
-    // 2) Spieler suchen: Vorhersage = alte Position + Kamera + eigene Bewegung
-    const px = this.x + camDx + this.vx * gap, py = this.y + camDy + this.vy * gap;
-    const R = Math.min(90, Math.max(14, Math.round(Math.max(this.pw, this.ph) * 0.7), Math.round(6 + 5 * gap)));
-    const reg = fr;
+    const out = {};
+    for (const g of list) {
+      if (skip && skip.has(g.id)) {
+        // nicht suchen, nur mit der Kamera mitschieben
+        g.x = Math.max(0, Math.min(W - 1, g.x + camDx)); g.y = Math.max(0, Math.min(H - 1, g.y + camDy));
+        continue;
+      }
+      out[g.id] = this._track(g, fr, camDx, camDy, gap);
+    }
+    return out;
+  }
+
+  // 2) Einen Spieler suchen: Vorhersage = alte Position + Kamera + eigene Bewegung
+  _track(g, fr, camDx, camDy, gap) {
+    const W = this.W, H = this.H;
+    const px = g.x + camDx + g.vx * gap, py = g.y + camDy + g.vy * gap;
+    const R = Math.min(90, Math.max(14, Math.round(Math.max(g.pw, g.ph) * 0.7), Math.round(6 + 5 * gap)));
     let best = 999, bx = px, by = py;
     for (let dy = -R; dy <= R; dy += 2) for (let dx = -R; dx <= R; dx += 2) {
-      const s = this._score(reg, px + dx, py + dy, 2) + Math.hypot(dx, dy) * 0.04;
+      const s = this._score(g, fr, px + dx, py + dy, 2) + Math.hypot(dx, dy) * 0.04;
       if (s < best) { best = s; bx = px + dx; by = py + dy; }
     }
     const cx0 = bx, cy0 = by;
     best = 999;
     let bestP = 9999;
     for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
-      const s = this._score(reg, cx0 + dx, cy0 + dy, 1);
+      const s = this._score(g, fr, cx0 + dx, cy0 + dy, 1);
       const sp = s + Math.hypot(cx0 + dx - px, cy0 + dy - py) * 0.04;
       if (sp < bestP) { bestP = sp; best = s; bx = cx0 + dx; by = cy0 + dy; }
     }
     bx = Math.max(0, Math.min(W - 1, bx)); by = Math.max(0, Math.min(H - 1, by));
     // 3) Vertrauen prüfen
-    if (this.avg === null) this.avg = Math.max(best, 6);
-    const lostNow = best > Math.max(45, this.avg * 3);
-    if (lostNow) this.lostCount++; else this.lostCount = 0;
+    if (g.avg === null) g.avg = Math.max(best, 6);
+    const lostNow = best > Math.max(45, g.avg * 3);
+    if (lostNow) g.lostCount++; else g.lostCount = 0;
     if (!lostNow) {
-      const ox = this.x + camDx, oy = this.y + camDy;
-      this.vx = this.vx * 0.5 + (bx - ox) / gap * 0.5;
-      this.vy = this.vy * 0.5 + (by - oy) / gap * 0.5;
-      this.x = bx; this.y = by;
-      this.avg = this.avg * 0.9 + best * 0.1;
+      const ox = g.x + camDx, oy = g.y + camDy;
+      g.vx = g.vx * 0.5 + (bx - ox) / gap * 0.5;
+      g.vy = g.vy * 0.5 + (by - oy) / gap * 0.5;
+      g.x = bx; g.y = by;
+      g.avg = g.avg * 0.9 + best * 0.1;
       // Vorlage langsam anpassen (Spieler dreht sich, wird größer/kleiner)
-      if (best < this.avg * 1.4) {
-        const np = this._patch(reg, bx, by);
-        for (let i = 0; i < np.length; i++) this.tpl[i] = this.tpl[i] * 0.88 + np[i] * 0.12;
+      if (best < g.avg * 1.4) {
+        const np = this._patch(g, fr, bx, by);
+        for (let i = 0; i < np.length; i++) g.tpl[i] = g.tpl[i] * 0.88 + np[i] * 0.12;
       }
     } else {
       // kurz unsicher: mit der Vorhersage weiter, nach mehreren Bildern = verloren
-      this.x = Math.max(0, Math.min(W - 1, px)); this.y = Math.max(0, Math.min(H - 1, py));
-      this.vx *= 0.6; this.vy *= 0.6;
-      if (gap > 1) this.lostCount += Math.min(3, Math.floor(gap / 3)); // lange unsicher = schneller „verloren“
+      g.x = Math.max(0, Math.min(W - 1, px)); g.y = Math.max(0, Math.min(H - 1, py));
+      g.vx *= 0.6; g.vy *= 0.6;
+      if (gap > 1) g.lostCount += Math.min(3, Math.floor(gap / 3)); // lange unsicher = schneller „verloren“
     }
-    return { x: this.x / W, y: this.y / H, cx: this.cam.cx, cy: this.cam.cy, score: best, lost: this.lostCount >= 5 };
+    return { x: g.x / W, y: g.y / H, cx: g.base.cx + this.acc.cx, cy: g.base.cy + this.acc.cy, score: best, lost: g.lostCount >= 5 };
   }
 }
