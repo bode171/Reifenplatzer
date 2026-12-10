@@ -1,16 +1,29 @@
 // TAGGO – Lizenzprüfung (läuft im Hauptprozess, offline)
-// Ein Key sieht so aus: RP1.<Daten>.<Signatur>
-//   Daten    = Base64url von JSON { n: Name, e: Ablaufdatum "JJJJ-MM-TT", i: Ausstellungsdatum, id, d: Geräte-Code }
-//   Mit d gilt der Key nur auf dem Gerät mit diesem Geräte-Code (ein Key pro Gerät).
-//   Ältere Keys ohne d (vor Version 1.6 ausgestellt) gelten weiter ohne Gerätebindung.
-//   Signatur = Ed25519-Signatur über den Daten-Teil, erstellt mit dem privaten Schlüssel (nur beim Hersteller)
+//
+// Es gibt zwei Key-Formate. Beide bleiben für immer gültig – eine neue Programmversion darf
+// nie einen Key ablehnen, den eine ältere Version angenommen hat (siehe tools/lizenz-test.js).
+//
+// Format 2 (ab Version 1.7.0, wie bei CoachD): nur Ziffern und Großbuchstaben in Fünfergruppen,
+//   z. B. 2K8QM-T4XRA-…  (Crockford-Base32: Groß/klein egal, O = 0, I/L = 1, Striche/Leerzeichen egal).
+//   Damit übersteht der Key E-Mail, WhatsApp & Co. (keine _ oder . die Messenger verändern).
+//   Bytes:  0      Format (2)
+//           1..12  Geräte-ID (12 Zeichen, ohne Striche)
+//           13..14 gültig bis: Tag seit 2020-01-01 (uint16), 0xFFFF = unbegrenzt
+//           15..16 ausgestellt: Tag seit 2020-01-01
+//           17     Länge n des Namens, dann n Byte Name (UTF-8, höchstens 60)
+//           danach 64 Byte Ed25519-Signatur über alle Bytes davor
+//
+// Format 1 (bis Version 1.6.0): RP1.<Base64url-JSON {n, e, i, id, d?}>.<Base64url-Signatur>
+//
 // Hier steckt nur der öffentliche Schlüssel: damit lassen sich Keys prüfen, aber keine neuen erstellen.
+// DIESEN SCHLÜSSEL NIE ÄNDERN – sonst sind alle ausgestellten Keys ungültig.
 'use strict';
 
 const crypto = require('crypto');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
-const { execSync } = require('child_process');
+const { execFileSync } = require('child_process');
 
 const PUBLIC_KEY = crypto.createPublicKey(`-----BEGIN PUBLIC KEY-----
 MCowBQYDK2VwAyEAW7PTeL1zSeoLimWZof3TVKhOa7x7rl/Zpzxti6sj4N8=
@@ -18,101 +31,233 @@ MCowBQYDK2VwAyEAW7PTeL1zSeoLimWZof3TVKhOa7x7rl/Zpzxti6sj4N8=
 
 const DAY = 24 * 3600 * 1000;
 const CLOCK_TOLERANCE = 2 * DAY;   // so weit darf die Uhr zurückgehen (Zeitzonen, Sommerzeit, Reisen)
-
-// ---------- Geräte-Code ----------
-// Aus einer festen Kennung des Computers (Windows: MachineGuid, Mac: Hardware-UUID) wird ein kurzer
-// Code wie "K7QM-2XRA" berechnet. Er ändert sich nicht durch Updates oder Neuinstallation von TAGGO.
 const B32 = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';   // Crockford: ohne I, L, O, U (Verwechslungsgefahr)
+const EPOCH = Date.UTC(2020, 0, 1);
+const FOREVER = 0xFFFF;
+const ID_SALT = 3;                 // Prüfzeichen der Geräte-ID (anders als bei CoachD, damit nichts verwechselt wird)
 
-function machineId(dataDir) {
+// ---------- Crockford-Base32 ----------
+function b32clean(text) {
+  return String(text || '').toUpperCase().replace(/O/g, '0').replace(/[IL]/g, '1').split('').filter((c) => B32.includes(c)).join('');
+}
+function b32encode(buf) {
+  let bits = 0, val = 0, out = '';
+  for (const byte of buf) {
+    val = ((val << 8) | byte) & 0xFFFF; bits += 8;
+    while (bits >= 5) { out += B32[(val >> (bits - 5)) & 31]; bits -= 5; }
+  }
+  if (bits > 0) out += B32[(val << (5 - bits)) & 31];
+  return out;
+}
+function b32decode(text) {
+  const bytes = [];
+  let bits = 0, val = 0;
+  for (const c of text) {
+    val = ((val << 5) | B32.indexOf(c)) & 0xFFFF; bits += 5;
+    if (bits >= 8) { bytes.push((val >> (bits - 8)) & 255); bits -= 8; }
+  }
+  return Buffer.from(bytes);
+}
+const group5 = (s) => s.match(/.{1,5}/g).join('-');
+
+// ---------- Geräte-ID ----------
+// Aus einer festen Kennung des Computers (Windows: MachineGuid, Mac: Hardware-UUID) wird eine ID wie
+// "7F3K-92QM-XA41" berechnet (11 Zeichen + 1 Prüfzeichen gegen Tippfehler). Sie ändert sich nicht durch
+// Updates oder Neuinstallation von TAGGO.
+function machineId() {
   try {
     if (process.platform === 'win32') {
-      const out = execSync('reg query "HKLM\\SOFTWARE\\Microsoft\\Cryptography" /v MachineGuid', { encoding: 'utf8', windowsHide: true, timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] });
+      const reg = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'reg.exe');
+      const out = execFileSync(reg, ['query', 'HKLM\\SOFTWARE\\Microsoft\\Cryptography', '/v', 'MachineGuid', '/reg:64'],
+        { encoding: 'utf8', windowsHide: true, timeout: 15000, stdio: ['ignore', 'pipe', 'ignore'] });
       const m = out.match(/MachineGuid\s+REG_SZ\s+([0-9a-fA-F-]{20,})/);
       if (m) return 'win:' + m[1].toLowerCase();
     } else if (process.platform === 'darwin') {
-      const out = execSync('ioreg -rd1 -c IOPlatformExpertDevice', { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] });
+      const out = execFileSync('/usr/sbin/ioreg', ['-rd1', '-c', 'IOPlatformExpertDevice'],
+        { encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'ignore'] });
       const m = out.match(/"IOPlatformUUID"\s*=\s*"([0-9A-Fa-f-]{20,})"/);
       if (m) return 'mac:' + m[1].toLowerCase();
     } else {
       const id = fs.readFileSync('/etc/machine-id', 'utf8').trim();
       if (id) return 'linux:' + id;
     }
-  } catch (e) { /* Rückfall unten */ }
-  // Rückfall: einmal zufällig erzeugen und merken
-  const f = path.join(dataDir || '.', '.geraet');
-  try { const id = fs.readFileSync(f, 'utf8').trim(); if (id) return 'rnd:' + id; } catch (e) { /* neu */ }
-  const id = crypto.randomBytes(16).toString('hex');
-  try { fs.writeFileSync(f, id, 'utf8'); } catch (e) { /* egal */ }
-  return 'rnd:' + id;
+  } catch (e) { /* nicht ermittelbar */ }
+  return null;
 }
 
-function deviceCode(dataDir) {
-  const h = crypto.createHash('sha256').update('TAGGO-Geraet|' + machineId(dataDir)).digest();
-  let bits = 0, val = 0, out = '';
-  for (let i = 0; out.length < 8; ) {
-    if (bits < 5) { val = (val << 8) | h[i++]; bits += 8; }
-    out += B32[(val >> (bits - 5)) & 31];
-    bits -= 5;
+function checkChar(data) {
+  let total = 0;
+  for (let i = 0; i < data.length; i++) total += (i + 1) * B32.indexOf(data[i]);
+  return B32[(total + ID_SALT) % 32];
+}
+const formatId = (raw) => `${raw.slice(0, 4)}-${raw.slice(4, 8)}-${raw.slice(8, 12)}`;
+
+function idFromSource(source) {
+  const data = b32encode(crypto.createHash('sha256').update('TAGGO-Geraet|' + source).digest()).slice(0, 11);
+  return formatId(data + checkChar(data));
+}
+
+// Eingegebene Geräte-ID prüfen. Liefert "XXXX-XXXX-XXXX" oder null.
+function normDeviceCode(text) {
+  const raw = b32clean(text);
+  if (raw.length !== 12 || checkChar(raw.slice(0, 11)) !== raw[11]) return null;
+  return formatId(raw);
+}
+// Warum eine Geräte-ID nicht passt (für Meldungen im Generator)
+function deviceCodeProblem(text) {
+  const raw = b32clean(text);
+  if (!raw) return 'Bitte die Geräte-ID eingeben.';
+  if (raw.length !== 12) return `Die Geräte-ID hat 12 Zeichen (z. B. 7F3K-92QM-XA41) – hier sind es ${raw.length}.`;
+  if (checkChar(raw.slice(0, 11)) !== raw[11]) return 'Die Geräte-ID stimmt nicht – vermutlich ein Tippfehler.';
+  return '';
+}
+
+// ---------- Keys lesen ----------
+const dayToIso = (n) => new Date(EPOCH + n * DAY).toISOString().slice(0, 10);
+const isoToDay = (iso) => { const [y, m, d] = iso.split('-').map(Number); return Math.round((Date.UTC(y, m - 1, d) - EPOCH) / DAY); };
+
+function result(data) {
+  let expires = Infinity;
+  if (data.expiresText) {
+    // gilt bis einschließlich Ablauftag (23:59:59 Ortszeit)
+    const [y, m, d] = data.expiresText.split('-').map(Number);
+    expires = new Date(y, m - 1, d, 23, 59, 59).getTime();
   }
-  return out.slice(0, 4) + '-' + out.slice(4);
+  return { ok: true, expires, ...data };
 }
 
-// Eingetippten Code vereinheitlichen (Groß-/Kleinschreibung egal, Strich und Leerzeichen egal, O statt 0 usw.)
-function normDeviceCode(s) {
-  const c = String(s || '').toUpperCase().replace(/[\s-]/g, '').replace(/O/g, '0').replace(/[IL]/g, '1');
-  if (c.length !== 8 || [...c].some((ch) => !B32.includes(ch))) return null;
-  return c.slice(0, 4) + '-' + c.slice(4);
-}
-
-function b64urlDecode(s) {
-  return Buffer.from(String(s).replace(/-/g, '+').replace(/_/g, '/'), 'base64');
-}
-
-// Prüft nur Echtheit und Format eines Keys (ohne Datum)
-function decodeKey(key) {
-  const clean = String(key || '').replace(/\s+/g, '');
-  const parts = clean.split('.');
-  if (parts.length !== 3 || parts[0] !== 'RP1') return { ok: false, reason: 'Das ist kein gültiger TAGGO-Key.' };
+function decodeV1(text) {
+  // unsichtbare Zeichen, Zeilenumbrüche, Anführungszeichen und lange Striche (Word, Outlook, Messenger) entfernen
+  const clean = String(text || '').replace(/[\u2010-\u2015\u2212]/g, '-').replace(/[\s\u200B-\u200D\u2060\uFEFF"'„“”‚‘’<>]/g, '');
+  const m = clean.match(/RP1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{86}/);   // Signatur = genau 86 Zeichen
+  if (!m) return { ok: false, reason: 'Das ist kein gültiger TAGGO-Key.' };
+  const parts = m[0].split('.');
+  const dec = (s) => Buffer.from(s.replace(/-/g, '+').replace(/_/g, '/'), 'base64');
   let data;
   try {
-    const sig = b64urlDecode(parts[2]);
-    if (!crypto.verify(null, Buffer.from(parts[1], 'utf8'), PUBLIC_KEY, sig)) return { ok: false, reason: 'Der Key ist ungültig oder wurde verändert.' };
-    data = JSON.parse(b64urlDecode(parts[1]).toString('utf8'));
+    if (!crypto.verify(null, Buffer.from(parts[1], 'utf8'), PUBLIC_KEY, dec(parts[2]))) {
+      return { ok: false, reason: 'Der Key ist unvollständig oder wurde beim Kopieren verändert. Bitte den Key noch einmal komplett kopieren und einfügen.' };
+    }
+    data = JSON.parse(dec(parts[1]).toString('utf8'));
   } catch (e) {
-    return { ok: false, reason: 'Der Key ist ungültig oder unvollständig kopiert.' };
+    return { ok: false, reason: 'Der Key ist unvollständig oder wurde beim Kopieren verändert. Bitte den Key noch einmal komplett kopieren und einfügen.' };
   }
   if (!data || !/^\d{4}-\d{2}-\d{2}$/.test(data.e || '')) return { ok: false, reason: 'Der Key ist beschädigt.' };
-  // gilt bis einschließlich Ablauftag (23:59:59 Ortszeit)
-  const [y, m, d] = data.e.split('-').map(Number);
-  const expires = new Date(y, m - 1, d, 23, 59, 59).getTime();
-  return { ok: true, key: clean, name: data.n || '', expiresText: data.e, expires, id: data.id || '', device: data.d || '' };
+  return result({ format: 1, key: m[0], name: data.n || '', expiresText: data.e, issuedText: data.i || '', id: data.id || '', device: data.d || '' });
 }
 
-function createLicense(dataDir) {
+function decodeV2(text) {
+  const raw = b32clean(text);
+  const bad = { ok: false, reason: 'Der Key ist unvollständig oder hat einen Tippfehler. Bitte den Key noch einmal komplett kopieren und einfügen.' };
+  if (raw.length < 20) return { ok: false, reason: 'Das ist kein gültiger TAGGO-Key.' };
+  const buf = b32decode(raw);
+  if (buf[0] !== 2 || buf.length < 18 + 64) return bad;
+  const n = buf[17];
+  const end = 18 + n;
+  if (buf.length < end + 64) return bad;
+  const payload = buf.subarray(0, end);
+  try {
+    if (!crypto.verify(null, payload, PUBLIC_KEY, buf.subarray(end, end + 64))) return bad;
+  } catch (e) { return bad; }
+  const exp = buf.readUInt16BE(13);
+  const devRaw = payload.subarray(1, 13).toString('ascii');
+  return result({
+    format: 2, key: group5(b32encode(buf.subarray(0, end + 64))),
+    name: payload.subarray(18, end).toString('utf8'),
+    expiresText: exp === FOREVER ? '' : dayToIso(exp),
+    issuedText: dayToIso(buf.readUInt16BE(15)),
+    id: '', device: formatId(devRaw)
+  });
+}
+
+// Prüft nur Echtheit und Format eines Keys (ohne Datum und Gerät)
+function decodeKey(text) {
+  text = String(text || '');
+  if (/RP1\./i.test(text)) return decodeV1(text);
+  const r = decodeV2(text);
+  if (r.ok) return r;
+  // Steht noch anderer Text dabei (z. B. "Dein Key: …"), nur die Fünfergruppen nehmen
+  const m = text.match(/[0-9A-Za-z]{5}(?:[\s-]+[0-9A-Za-z]{1,5}){15,}/);
+  return m && m[0] !== text.trim() ? (decodeV2(m[0]).ok ? decodeV2(m[0]) : r) : r;
+}
+
+// ---------- Keys erstellen (nur im Generator, braucht den privaten Schlüssel) ----------
+function makeKeyV2(privateKey, { name, device, until, issued = new Date() }) {
+  const dev = normDeviceCode(device);
+  if (!dev) throw new Error(deviceCodeProblem(device) || 'Die Geräte-ID stimmt nicht.');
+  const nameBuf = Buffer.from(String(name || '').trim(), 'utf8').subarray(0, 60);
+  const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const payload = Buffer.alloc(18 + nameBuf.length);
+  payload[0] = 2;
+  payload.write(b32clean(dev), 1, 'ascii');
+  payload.writeUInt16BE(until ? isoToDay(iso(until)) : FOREVER, 13);
+  payload.writeUInt16BE(isoToDay(iso(issued)), 15);
+  payload[17] = nameBuf.length;
+  nameBuf.copy(payload, 18);
+  const sig = crypto.sign(null, payload, privateKey);
+  return group5(b32encode(Buffer.concat([payload, sig])));
+}
+
+// ---------- Lizenz des Programms ----------
+// Gespeichert wird an zwei Stellen: im Datenordner des Programms und als Sicherung im Benutzerordner
+// (~/.taggo/lizenz.json). So bleibt die Freischaltung auch nach Deinstallieren/Neuinstallieren erhalten.
+function createLicense(dataDir, backupDir = process.env.TAGGO_LIZENZ_SICHERUNG || path.join(os.homedir(), '.taggo')) {
   const file = path.join(dataDir, 'lizenz.json');
+  const backup = path.join(backupDir, 'lizenz.json');
   const clockFile = path.join(dataDir, '.rp-uhr');
-  let myDevice = null;
-  const device = () => (myDevice = myDevice || deviceCode(dataDir));
 
   const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { return null; } };
-  const lastSeen = () => Math.max((readJson(file) || {}).lastSeen || 0, (readJson(clockFile) || {}).t || 0);
-  const remember = (t) => {
-    const cur = readJson(file) || {};
-    cur.lastSeen = Math.max(cur.lastSeen || 0, t);
-    try { fs.writeFileSync(file, JSON.stringify(cur, null, 2), 'utf8'); } catch (e) { /* egal */ }
-    try { fs.writeFileSync(clockFile, JSON.stringify({ t: cur.lastSeen }), 'utf8'); } catch (e) { /* egal */ }
+  const writeJson = (f, obj) => {
+    try {
+      fs.mkdirSync(path.dirname(f), { recursive: true });
+      fs.writeFileSync(f + '.tmp', JSON.stringify(obj, null, 2), 'utf8');
+      fs.renameSync(f + '.tmp', f);
+    } catch (e) { /* egal */ }
   };
+  // gespeicherten Stand lesen: Hauptdatei, sonst Sicherung
+  const load = () => {
+    const a = readJson(file) || {};
+    const b = readJson(backup) || {};
+    const cur = a.key ? { ...b, ...a } : { ...a, ...b };
+    cur.lastSeen = Math.max(a.lastSeen || 0, b.lastSeen || 0, (readJson(clockFile) || {}).t || 0);
+    return cur;
+  };
+  const save = (cur) => {
+    writeJson(file, cur);
+    writeJson(backup, cur);
+    try { fs.writeFileSync(clockFile, JSON.stringify({ t: cur.lastSeen || 0 }), 'utf8'); } catch (e) { /* egal */ }
+  };
+
+  // Geräte-ID: aus dem Computer berechnet. Klappt das ausnahmsweise nicht (z. B. Zeitüberschreitung beim
+  // Start), wird die zuletzt ermittelte ID dieses Computers verwendet, damit die Lizenz nicht plötzlich fehlt.
+  let myDevice = null;
+  function device() {
+    if (myDevice) return myDevice;
+    const src = machineId();
+    const cur = load();
+    if (src) {
+      myDevice = idFromSource(src);
+      if (cur.device !== myDevice) { cur.device = myDevice; save(cur); }
+    } else if (cur.device) {
+      myDevice = cur.device;
+    } else {
+      cur.rnd = cur.rnd || crypto.randomBytes(16).toString('hex');
+      myDevice = idFromSource('rnd:' + cur.rnd);
+      cur.device = myDevice;
+      save(cur);
+    }
+    return myDevice;
+  }
 
   function check(key, now = Date.now()) {
     const d = decodeKey(key);
     if (!d.ok) return d;
     if (d.device && normDeviceCode(d.device) !== device()) {
-      return { ...d, ok: false, wrongDevice: true, reason: `Dieser Key gehört zu einem anderen Gerät (${d.device}). Der Geräte-Code dieses Geräts ist ${device()}. Bitte beim Hersteller einen Key für dieses Gerät anfordern.` };
+      return { ...d, ok: false, wrongDevice: true, reason: `Dieser Key gehört zu einem anderen Gerät (${d.device}). Die Geräte-ID dieses Computers ist ${device()}. Bitte beim Hersteller einen Key für dieses Gerät anfordern.` };
     }
-    const daysLeft = Math.floor((d.expires - now) / DAY);
+    const daysLeft = d.expires === Infinity ? 99999 : Math.floor((d.expires - now) / DAY);
     if (now > d.expires) return { ...d, ok: false, expired: true, daysLeft, reason: `Die Lizenz ist am ${fmtDate(d.expiresText)} abgelaufen. Bitte einen neuen Key eingeben.` };
-    const seen = lastSeen();
+    const seen = load().lastSeen;
     if (seen && now < seen - CLOCK_TOLERANCE) return { ...d, ok: false, clock: true, reason: 'Das Datum des Computers stimmt nicht (es wurde zurückgestellt). Bitte Datum und Uhrzeit des Computers richtig einstellen.' };
     return { ...d, ok: true, daysLeft };
   }
@@ -121,29 +266,30 @@ function createLicense(dataDir) {
     deviceCode: device,
     // aktueller Stand der gespeicherten Lizenz
     status() {
-      const saved = readJson(file);
-      if (!saved || !saved.key) return { ok: false, none: true, reason: 'Bitte einen Lizenz-Key eingeben.' };
-      const r = check(saved.key);
-      if (r.ok) remember(Date.now());
+      const cur = load();
+      if (!cur.key) return { ok: false, none: true, reason: 'Bitte einen Lizenz-Key eingeben.' };
+      const r = check(cur.key);
+      if (r.ok) { cur.lastSeen = Math.max(cur.lastSeen || 0, Date.now()); save(cur); }
       return r;
     },
     // neuen Key prüfen und speichern
     activate(key) {
       const r = check(key);
       if (!r.ok) return r;
-      const cur = readJson(file) || {};
+      const cur = load();
       cur.key = r.key;
       cur.activated = new Date().toISOString();
-      fs.writeFileSync(file, JSON.stringify(cur, null, 2), 'utf8');
-      remember(Date.now());
+      cur.lastSeen = Math.max(cur.lastSeen || 0, Date.now());
+      save(cur);
       return r;
     }
   };
 }
 
 function fmtDate(iso) {
+  if (!iso) return 'unbegrenzt';
   const [y, m, d] = String(iso).split('-');
   return `${d}.${m}.${y}`;
 }
 
-module.exports = { createLicense, decodeKey, fmtDate, deviceCode, normDeviceCode };
+module.exports = { createLicense, decodeKey, fmtDate, normDeviceCode, deviceCodeProblem, makeKeyV2, b32clean, idFromSource, machineId };

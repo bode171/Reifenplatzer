@@ -1,7 +1,7 @@
 {
   "name": "taggo",
   "productName": "TAGGO",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "description": "Videoanalyse für Eishockey und Teamsport – taggen, zeichnen, vergleichen, exportieren",
   "main": "main.js",
   "author": "TAGGO",
@@ -10,7 +10,9 @@
   "scripts": {
     "start": "electron .",
     "dist": "electron-builder --win nsis --x64 --publish never",
-    "dist:mac": "electron-builder --mac dmg --publish never"
+    "dist:mac": "electron-builder --mac dmg --publish never",
+    "test": "node tools/lizenz-test.js",
+    "keygen": "electron tools/keygen"
   },
   "dependencies": {
     "ffmpeg-static": "^5.2.0"

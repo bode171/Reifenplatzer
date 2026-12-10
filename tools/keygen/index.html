@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self'">
+  <title>TAGGO-Keygen</title>
+  <link rel="stylesheet" href="keygen.css">
+</head>
+<body>
+  <header>
+    <img src="../../src/icon.png" alt="">
+    <h1>TAGGO-Keygen</h1>
+    <span class="muted">Lizenz-Keys für Windows und Mac</span>
+  </header>
+
+  <!-- Schlüssel fehlt -->
+  <section id="noKey" class="card hidden">
+    <h2>Der private Schlüssel fehlt</h2>
+    <p>Im Lizenz-Ordner <b id="nkFolder"></b> liegt keine Datei <code>privater-schluessel.pem</code>.
+      Ohne sie lassen sich keine Keys erzeugen, die TAGGO annimmt.</p>
+    <p class="muted">Lade deine Sicherung (z. B. vom USB-Stick) oder wähle den Ordner, in den du den Lizenz-Ordner verschoben hast.</p>
+    <div class="row">
+      <button id="nkLoad" class="primary">Sicherung laden …</button>
+      <button id="nkFolderBtn">Ordner wählen …</button>
+    </div>
+    <div id="nkMsg" class="msg bad"></div>
+  </section>
+
+  <main id="main" class="hidden">
+    <section class="card">
+      <h2>Neuer Key</h2>
+      <div class="form">
+        <label for="name">Name</label>
+        <input id="name" placeholder="z. B. Max Mustermann – EV Weiden" maxlength="60" autocomplete="off">
+
+        <label for="device">Geräte-ID</label>
+        <div>
+          <input id="device" class="mono" placeholder="aus TAGGO, z. B. 7F3K-92QM-XA41" autocomplete="off" spellcheck="false">
+          <div id="devInfo" class="hint">&nbsp;</div>
+        </div>
+
+        <label>Laufzeit</label>
+        <div class="row run">
+          <label class="radio"><input type="radio" name="mode" value="year" checked> 1 Jahr</label>
+          <label class="radio"><input type="radio" name="mode" value="date"> bis</label>
+          <input type="date" id="until" disabled>
+          <label class="radio"><input type="radio" name="mode" value="forever"> unbegrenzt</label>
+        </div>
+
+        <span></span>
+        <div class="row"><button id="make" class="primary">Key erzeugen</button><span id="makeMsg" class="msg"></span></div>
+
+        <label>Key</label>
+        <div class="row keyrow">
+          <textarea id="out" readonly rows="3" class="mono" placeholder="Hier erscheint der Key – er wird automatisch kopiert."></textarea>
+          <button id="copy" disabled>Kopieren</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="card grow">
+      <div class="row between">
+        <h2>Ausgestellte Keys <span class="muted small">(Doppelklick kopiert den Key)</span></h2>
+        <input id="search" placeholder="Suchen …" autocomplete="off">
+      </div>
+      <div class="tablewrap">
+        <table>
+          <thead><tr><th>Name</th><th>Geräte-ID</th><th>Ausgestellt</th><th>Gültig bis</th><th>Status</th><th>Key</th></tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+        <div id="empty" class="muted empty hidden">Noch keine Keys ausgestellt.</div>
+      </div>
+    </section>
+
+    <footer class="row between">
+      <div class="row">
+        <button id="csv">Als CSV exportieren …</button>
+        <button id="backup">Sichern (USB-Stick) …</button>
+      </div>
+      <div class="row">
+        <span class="muted small">Lizenz-Ordner: <a href="#" id="folder"></a></span>
+        <button id="changeFolder">Ordner ändern …</button>
+      </div>
+    </footer>
+  </main>
+  <div id="toast" class="toast hidden"></div>
+  <script src="keygen.js"></script>
+</body>
+</html>

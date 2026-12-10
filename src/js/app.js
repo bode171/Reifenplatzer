@@ -1599,7 +1599,7 @@ async function showSettings() {
         el('span', { text: 'Lizenz' }),
         el('div', {}, [
           el('div', { style: { fontWeight: '600' }, text: lic.ok ? `${lic.name || '–'}` : 'keine gültige Lizenz' }),
-          el('div', { class: 'muted small', text: lic.ok ? `gültig bis ${fmtD(lic.expires)} (noch ${lic.daysLeft} Tage)` : '' })
+          el('div', { class: 'muted small', text: lic.ok ? (lic.expires ? `gültig bis ${fmtD(lic.expires)} (noch ${lic.daysLeft} Tage)` : 'unbegrenzt gültig') : '' })
         ])
       ]),
     el('div', { class: 'actions' }, [
@@ -1647,7 +1647,7 @@ async function start() {
 
   // Hinweis kurz vor Ablauf der Lizenz
   const lic = await api.licenseStatus();
-  if (lic.ok && lic.daysLeft <= 14) {
+  if (lic.ok && lic.expires && lic.daysLeft <= 14) {
     const [y, m, d] = lic.expires.split('-');
     toast(`Die Lizenz läuft am <b>${d}.${m}.${y}</b> ab (noch ${lic.daysLeft} Tage). Bitte rechtzeitig einen neuen Key besorgen (⚙ → Lizenz-Key ändern).`, 9000);
   }

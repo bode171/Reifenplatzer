@@ -2,7 +2,7 @@
 (async () => {
   const api = window.rp;
   const $ = (s) => document.querySelector(s);
-  const fmt = (iso) => { const [y, m, d] = String(iso).split('-'); return `${d}.${m}.${y}`; };
+  const fmt = (iso) => { if (!iso) return 'unbegrenzt'; const [y, m, d] = String(iso).split('-'); return `${d}.${m}.${y}`; };
   const change = new URLSearchParams(location.search).has('aendern');
 
   try {
@@ -21,7 +21,7 @@
   if (change && st.ok) {
     $('#licTitle').textContent = 'Lizenz';
     $('#licCurrent').classList.remove('hidden');
-    $('#licCurrent').textContent = `Lizenziert für: ${st.name || '–'} · gültig bis ${fmt(st.expires)}` + (st.boundDevice ? '' : ' · ohne Gerätebindung (älterer Key)');
+    $('#licCurrent').textContent = `Lizenziert für: ${st.name || '–'} · gültig bis ${fmt(st.expires)}`;
     $('#licBack').classList.remove('hidden');
     $('#licQuit').classList.add('hidden');
     msg('Hier können Sie einen neuen Key eingeben, z. B. zur Verlängerung.');

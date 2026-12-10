@@ -40,26 +40,30 @@ Meldet der Mac „TAGGO ist beschädigt“, im Programm **Terminal** einmal eing
 **Neue Version:** Dateien auf GitHub ersetzen, in `package.json` die `version` erhöhen (z. B. `1.0.1`). GitHub baut automatisch neu.
 Die Setup.exe einfach über die alte Version installieren. Projekte und Panels bleiben erhalten.
 
-## Lizenz-Keys (ab Version 1.3.0)
+## Lizenz-Keys
 
-Das Programm startet nur mit einem gültigen **Lizenz-Key**. Jeder Key enthält einen Namen, ein **Ablaufdatum** und
-(ab Version 1.6.0) den **Geräte-Code** des Computers: **Ein Key funktioniert nur auf genau einem Gerät.**
-Kurz vor dem Ablauf (14 Tage) erinnert das Programm daran. Danach muss ein neuer Key eingegeben werden (⚙ → *Lizenz-Key ändern*).
+TAGGO startet nur mit einem gültigen **Lizenz-Key**. Jeder Key gilt für **genau ein Gerät** (Geräte-ID) und hat ein
+**Ablaufdatum** (1 Jahr, ein festes Datum oder unbegrenzt). 14 Tage vor dem Ablauf erinnert TAGGO daran.
 
 **Ablauf:**
-1. Der Kunde installiert TAGGO. Auf der Lizenz-Seite steht sein **Geräte-Code** (z. B. `K7QM-2XR0`), mit Knopf **Kopieren**.
-   Diesen Code schickt er dir.
-2. `Lizenz-erstellen.bat` doppelklicken, Name, Datum (z. B. `30.06.2027`, oder `12m` = 12 Monate) und den Geräte-Code eingeben.
-3. Den Key schickst du dem Kunden, er fügt ihn ein – fertig. Auf einem anderen Computer wird der Key abgelehnt.
+1. Der Kunde installiert TAGGO. Auf der Lizenz-Seite steht seine **Geräte-ID** (z. B. `7F3K-92QM-XA41`) mit Knopf **Kopieren**.
+   Diese ID schickt er dir.
+2. **TAGGO-Keygen** starten (Verknüpfung auf dem Desktop oder `Lizenz-erstellen.bat`): Name, Geräte-ID und Laufzeit eingeben,
+   **Key erzeugen**. Der Key ist sofort in der Zwischenablage. Ein Tippfehler in der Geräte-ID wird sofort angezeigt.
+3. Key per E-Mail oder WhatsApp schicken, der Kunde fügt ihn ein – fertig.
 
-Braucht jemand TAGGO auf zwei Geräten, bekommt er zwei Keys (je einen pro Geräte-Code).
-Keys, die vor Version 1.6.0 ausgestellt wurden, funktionieren weiter, sind aber an kein Gerät gebunden.
+Der Key besteht nur aus Ziffern und Großbuchstaben in Fünfergruppen (wie bei CoachD). Groß/klein, Leerzeichen,
+Zeilenumbrüche oder Text drumherum stören nicht. Auf einem anderen Computer wird der Key abgelehnt.
 
-Der Key liegt danach in der Zwischenablage und kann per E-Mail verschickt werden. Alle Keys werden in
-`Dokumente\Reifenplatzer-Lizenz\ausgestellte-lizenzen.csv` mitgeschrieben.
+**Updates:** Die Freischaltung bleibt bei Updates erhalten – auch nach Deinstallieren und Neuinstallieren
+(Sicherung in `~/.taggo/lizenz.json`). Alle früher ausgestellten Keys bleiben gültig, auch die alten `RP1.…`-Keys.
+Das prüft `npm test` vor jedem Bau automatisch.
 
-**Wichtig:** Keys können nur mit der Datei `Dokumente\Reifenplatzer-Lizenz\privater-schluessel.pem` erstellt werden.
-Diese Datei **niemals weitergeben und nie auf GitHub hochladen**, aber unbedingt **eine Sicherungskopie** (z. B. USB-Stick) machen.
+**Keygen:** zeigt alle ausgestellten Keys (Doppelklick kopiert), exportiert sie als CSV und sichert alles auf einen USB-Stick.
+Liegt der Lizenz-Ordner woanders, einfach **Ordner ändern …** klicken. Standard: `DokumenteReifenplatzer-Lizenz`.
+
+**Wichtig:** Keys können nur mit der Datei `privater-schluessel.pem` im Lizenz-Ordner erstellt werden.
+Diese Datei **niemals weitergeben und nie auf GitHub hochladen**, aber unbedingt **sichern** (Keygen → *Sichern (USB-Stick) …*).
 Geht sie verloren, können keine neuen Keys mehr erstellt werden.
 
 ## Bedienung in Kürze

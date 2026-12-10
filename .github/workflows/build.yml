@@ -23,6 +23,8 @@ jobs:
           node-version: 20
       - name: Pakete installieren
         run: npm install --no-audit --no-fund
+      - name: Lizenz-Test (alte und neue Keys müssen gültig bleiben)
+        run: npm test
       - name: Setup.exe bauen
         run: npm run dist
         env:
