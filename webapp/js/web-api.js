@@ -3,7 +3,7 @@
 // was dort der Hauptprozess macht: Speichern, Videos öffnen, Export.
 (function () {
   'use strict';
-  var WEB_VERSION = '1.9.0 · Stand 12.12., 11:50';
+  var WEB_VERSION = '1.9.0 · Stand 12.12., 11:58';
 
   // ---------------------------------------------------------------- Speicher (IndexedDB)
   var dbp = null, mem = { kv: {}, videos: {} }, noDb = false;
@@ -496,6 +496,23 @@
     onProgress: function (fn) { progressFns.push(fn); return function () { progressFns = progressFns.filter(function (f) { return f !== fn; }); }; }
   };
   try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
+  // ---------------------------------------------------------------- Neue Fassung sofort laden
+  // Das iPad hält die Seite sonst bis zu einigen Minuten im Zwischenspeicher. Beim Start wird darum kurz
+  // nachgesehen, ob es eine neuere Fassung gibt – wenn ja, wird einmal neu geladen (Key und Projekte bleiben).
+  try {
+    var me = (document.currentScript && document.currentScript.src) || '';
+    var myBust = (me.match(/[?&]v=([w]+)/) || [])[1];
+    if (myBust && location.protocol === 'https:') {
+      fetch('index.html?check=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.ok ? r.text() : ''; }).then(function (html) {
+        var latest = (html.match(/web-api.js?v=([w]+)/) || [])[1];
+        if (!latest || latest === myBust) return;
+        if (sessionStorage.getItem('taggo-neu-geladen') === latest) return;   // nicht im Kreis laden
+        sessionStorage.setItem('taggo-neu-geladen', latest);
+        location.replace(location.pathname + '?v=' + latest);
+      }).catch(function () {});
+    }
+  } catch (e) {}
+
   // ---------------------------------------------------------------- Abstand oben (iPad-Statusleiste)
   // Auf iPad/iPhone liegt die Statusleiste (Uhrzeit, Akku) bei Home-Bildschirm-Apps über der Seite und macht
   // darunter alles milchig. Darum oben Platz lassen – der Rest der Seite wird entsprechend gestaucht.
