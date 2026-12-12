@@ -1787,8 +1787,8 @@ async function showSettings() {
       el('div', { class: 'theme-pick' }, [pick('dark', 'tp-dark', '🌙 Dunkel'), pick('light', 'tp-light', '☀ Hell')])
     ]),
     el('p', { class: 'muted small', text: 'Dunkel schont die Augen in dunklen Räumen, Hell ist besser bei Tageslicht und auf dem Beamer. Das Video selbst bleibt immer auf schwarzem Grund.' }),
-    WEB ? el('p', { class: 'muted small', text: 'Web-App: Projekte, Panels und Videos werden im Browser dieses Geräts gespeichert. Zur Sicherung oder für den PC ein Projekt über „Projekt → Export“ speichern.' })
-      : el('div', { class: 'set-row' }, [
+    WEB ? el('p', { class: 'muted small', text: 'Web-App: Projekte, Panels und Videos werden im Browser dieses Geräts gespeichert. Zur Sicherung oder für den PC ein Projekt über „Projekt → Export“ speichern.' }) : null,
+    el('div', { class: 'set-row' }, [
         el('span', { text: 'Lizenz' }),
         el('div', {}, [
           el('div', { style: { fontWeight: '600' }, text: lic.ok ? `${lic.name || '–'}` : 'keine gültige Lizenz' }),
@@ -1796,7 +1796,7 @@ async function showSettings() {
         ])
       ]),
     el('div', { class: 'actions' }, [
-      WEB ? null : el('button', { class: 'btn', text: 'Lizenz-Key ändern …', onclick: async () => { closeModal(); await saveProject.flush(); api.licenseChange(); } }),
+      el('button', { class: 'btn', text: 'Lizenz-Key ändern …', onclick: async () => { closeModal(); await saveProject.flush(); api.licenseChange(); } }),
       WEB ? null : el('button', { class: 'btn', text: 'Datenordner öffnen', onclick: () => api.openDataDir() }),
       el('button', { class: 'btn primary', text: 'Schließen', onclick: closeModal })
     ].filter(Boolean))
@@ -1812,7 +1812,9 @@ async function start() {
     window.__taggoToast = (t) => toast(esc(t), 6000);
     const pdf = $('#exportMenu [data-exp="pdf"]'); if (pdf) pdf.textContent = 'Bericht zum Drucken / als PDF';
     if ($('#statsPdf')) $('#statsPdf').textContent = 'Bericht (Drucken/PDF)';
-    $('#btnSettings').title = 'Einstellungen (Hell/Dunkel)';
+    $('#btnSettings').title = 'Einstellungen (Hell/Dunkel, Lizenz)';
+    // Web-App: ohne gültigen Key geht es nicht weiter
+    if (api.licenseGate) await api.licenseGate();
   }
   S.settings = (await api.loadSettings()) || {};
   applyTheme();

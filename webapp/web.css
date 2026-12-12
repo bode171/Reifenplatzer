@@ -96,3 +96,11 @@ body.web #btnConvert { display: none !important; }
 .web-dlg-box h2 { margin: 0 0 8px; font-size: 18px; }
 .web-dlg-box .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
 #progress .web-cancel { margin-left: 10px; }
+
+/* Lizenz-Eingabe der Web-App (liegt über allem, bis ein gültiger Key da ist) */
+.lic-overlay { position: fixed; inset: 0; z-index: 100000; background: var(--bg); display: flex; align-items: center; justify-content: center;
+  overflow: auto; padding: max(16px, env(safe-area-inset-top, 0)) 16px 16px; user-select: text; -webkit-user-select: text; }
+.lic-overlay .lic-box { margin: auto; }
+.lic-dev-btns { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.lic-warn { background: rgba(241,196,15,.14); border: 1px solid rgba(241,196,15,.55); border-radius: 8px; padding: 8px 12px; font-size: 13px; line-height: 1.4; }
+.lic-overlay .actions { justify-content: flex-end; }

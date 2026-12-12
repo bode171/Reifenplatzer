@@ -3,7 +3,7 @@
 // was dort der Hauptprozess macht: Speichern, Videos öffnen, Export.
 (function () {
   'use strict';
-  var WEB_VERSION = '1.8.0';
+  var WEB_VERSION = '1.9.0';
 
   // ---------------------------------------------------------------- Speicher (IndexedDB)
   var dbp = null, mem = { kv: {}, videos: {} }, noDb = false;
@@ -154,6 +154,82 @@
         row.appendChild(x);
       });
       box.appendChild(row); back.appendChild(box); document.body.appendChild(back);
+    });
+  }
+
+  // ---------------------------------------------------------------- Lizenz
+  // Gleiche Keys wie im Programm, gebunden an eine Geräte-ID, die im Browser gespeichert ist (web/lizenz-web.js).
+  var LIC = window.TaggoLizenz ? window.TaggoLizenz.createLicense({
+    get: function () { return kvGet('lizenz'); },
+    set: function (o) { return kvSet('lizenz', clone(o)); }
+  }) : {
+    status: function () { return Promise.resolve({ ok: false, reason: 'Die Lizenzprüfung konnte nicht geladen werden. Bitte die Seite neu laden.', device: '–' }); },
+    activate: function () { return this.status(); }
+  };
+  var licOpen = null;
+  function fmtD(iso) { if (!iso) return 'unbegrenzt'; var p = String(iso).split('-'); return p[2] + '.' + p[1] + '.' + p[0]; }
+  function isIOS() { return /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); }
+  function standalone() { return navigator.standalone === true || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches); }
+  function copyText(t) {
+    if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(t).then(function () { return true; }, function () { return false; });
+    try { var a = document.createElement('textarea'); a.value = t; document.body.appendChild(a); a.select(); var ok = document.execCommand('copy'); a.remove(); return Promise.resolve(ok); } catch (e) { return Promise.resolve(false); }
+  }
+
+  // Seite zum Eingeben des Keys. change = über ⚙ geöffnet (mit „Zurück“). Fertig, wenn freigeschaltet.
+  function licenseScreen(change) {
+    if (licOpen) return licOpen;
+    return LIC.status().then(function (st) {
+      if (st.ok && !change) return st;
+      licOpen = new Promise(function (resolve) {
+        var ov = document.createElement('div'); ov.className = 'lic-overlay';
+        var box = document.createElement('div'); box.className = 'lic-box'; ov.appendChild(box);
+        function add(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; box.appendChild(e); return e; }
+        var brand = add('div', 'brand lic-brand'); var img = document.createElement('img'); img.src = 'icon.png'; img.className = 'logo'; img.alt = '';
+        brand.appendChild(img); var bn = document.createElement('span'); bn.textContent = 'TAGGO'; brand.appendChild(bn);
+        add('h2', '', change && st.ok ? 'Lizenz' : 'Lizenz eingeben');
+        if (change && st.ok) add('div', 'lic-current', 'Lizenziert für: ' + (st.name || '–') + ' · gültig bis ' + fmtD(st.expires));
+        var msg = add('div', 'lic-msg');
+        function say(t, kind) { msg.textContent = t || ''; msg.className = 'lic-msg' + (kind ? ' ' + kind : ''); }
+        if (change && st.ok) say('Hier können Sie einen neuen Key eingeben, z. B. zur Verlängerung.');
+        else if (!st.none) say(st.reason, 'bad');
+        else say('Willkommen! Bitte geben Sie Ihren Lizenz-Key ein, um TAGGO zu nutzen.');
+        if (isIOS() && !standalone()) {
+          add('div', 'lic-warn', 'Wichtig auf iPad/iPhone: Zuerst TAGGO zum Home-Bildschirm hinzufügen (Teilen-Symbol → „Zum Home-Bildschirm“) und TAGGO dann über das neue Symbol öffnen. Erst dort die Geräte-ID schicken – Safari und das Symbol haben verschiedene Geräte-IDs.');
+        }
+        var dev = add('div', 'lic-device');
+        var dl = document.createElement('div'); dev.appendChild(dl);
+        var dt = document.createElement('div'); dt.className = 'muted small'; dt.textContent = 'Geräte-ID dieses Geräts'; dl.appendChild(dt);
+        var dc = document.createElement('div'); dc.className = 'lic-device-code'; dc.textContent = st.device || '–'; dl.appendChild(dc);
+        var dbtn = document.createElement('div'); dbtn.className = 'lic-dev-btns'; dev.appendChild(dbtn);
+        var cp = document.createElement('button'); cp.className = 'btn'; cp.textContent = 'Kopieren'; dbtn.appendChild(cp);
+        cp.addEventListener('click', function () { copyText(st.device).then(function (ok) { cp.textContent = ok ? 'Kopiert ✓' : 'Bitte abschreiben'; setTimeout(function () { cp.textContent = 'Kopieren'; }, 1800); }); });
+        if (navigator.share) {
+          var sh = document.createElement('button'); sh.className = 'btn'; sh.textContent = 'Senden …'; dbtn.appendChild(sh);
+          sh.addEventListener('click', function () { navigator.share({ title: 'TAGGO Geräte-ID', text: 'Meine TAGGO-Geräte-ID (Web-App): ' + st.device }).catch(function () {}); });
+        }
+        add('p', 'muted small lic-hint', 'Jeder Key gilt nur für ein Gerät. Schicken Sie diese Geräte-ID an den Hersteller – Sie bekommen dann einen Key genau für dieses Gerät. Hinweis: Werden die Website-Daten im Browser gelöscht, ändert sich die Geräte-ID.');
+        var lab = add('label', 'muted small', 'Lizenz-Key'); lab.htmlFor = 'webLicKey';
+        var ta = add('textarea'); ta.id = 'webLicKey'; ta.rows = 4; ta.spellcheck = false; ta.placeholder = 'z. B. 2K8QM-T4XRA-…';
+        ta.setAttribute('autocapitalize', 'characters'); ta.setAttribute('autocorrect', 'off'); ta.setAttribute('autocomplete', 'off');
+        var row = add('div', 'actions');
+        function close(r) { ov.remove(); licOpen = null; resolve(r); }
+        if (change) { var back = document.createElement('button'); back.className = 'btn'; back.textContent = 'Zurück'; row.appendChild(back); back.addEventListener('click', function () { close(st); }); }
+        var go = document.createElement('button'); go.className = 'btn primary'; go.textContent = 'Freischalten'; row.appendChild(go);
+        add('p', 'muted small', 'Den Key erhalten Sie vom Hersteller. Einfach komplett kopieren und oben einfügen.');
+        function activate() {
+          var key = ta.value.trim();
+          if (!key) { say('Bitte zuerst den Key einfügen.', 'bad'); return; }
+          go.disabled = true; say('Key wird geprüft …');
+          LIC.activate(key).then(function (r) {
+            if (r.ok) { say('Freigeschaltet für ' + (r.name || '–') + ' · gültig bis ' + fmtD(r.expires) + '.', 'good'); setTimeout(function () { close(r); }, 1200); }
+            else { say(r.reason, 'bad'); go.disabled = false; }
+          }, function (e) { say(String(e && e.message || e), 'bad'); go.disabled = false; });
+        }
+        go.addEventListener('click', activate);
+        ta.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); activate(); } });
+        document.body.appendChild(ov);
+      });
+      return licOpen;
     });
   }
 
@@ -409,10 +485,11 @@
     confirm: function (o) {
       return dialog(o.message || '', o.detail || '', o.buttons || ['OK', 'Abbrechen']).then(function (r) { return r.index; });
     },
-    licenseStatus: function () { return Promise.resolve({ ok: true, name: 'TAGGO Web-App', expires: '', daysLeft: 9999, reason: '', none: false, expired: false }); },
-    licenseActivate: function () { return Promise.resolve({ ok: true }); },
-    licenseChange: function () { return Promise.resolve(true); },
-    licenseCopyDevice: function () { return Promise.resolve(''); },
+    licenseStatus: function () { return LIC.status(); },
+    licenseActivate: function (key) { return LIC.activate(key); },
+    licenseGate: function () { return licenseScreen(false); },
+    licenseChange: function () { return licenseScreen(true); },
+    licenseCopyDevice: function () { return LIC.status().then(function (st) { return copyText(st.device).then(function (ok) { return ok ? st.device : ''; }); }); },
     licenseOpen: function () { return Promise.resolve(true); },
     quit: function () { return Promise.resolve(true); },
     pathForFile: function (file) { try { return putVideo(file); } catch (e) { return ''; } },

@@ -66,6 +66,16 @@ Liegt der Lizenz-Ordner woanders, einfach **Ordner ändern …** klicken. Standa
 Diese Datei **niemals weitergeben und nie auf GitHub hochladen**, aber unbedingt **sichern** (Keygen → *Sichern (USB-Stick) …*).
 Geht sie verloren, können keine neuen Keys mehr erstellt werden.
 
+### Web-App (iPad, Android, Browser)
+
+Die Web-App liegt unter **https://bode171.github.io/TAGGO/** und wird bei jedem Hochladen automatisch aktualisiert.
+Auch sie startet nur mit einem Key – derselbe Keygen, dieselben Keys, ebenfalls an eine Geräte-ID gebunden.
+- **iPad/iPhone:** Zuerst Safari → Teilen-Symbol → **Zum Home-Bildschirm**, dann TAGGO über das Symbol öffnen und erst
+  dort die Geräte-ID schicken (Safari und das Symbol haben verschiedene Geräte-IDs; die App weist darauf hin).
+- Die Geräte-ID wird im Browser gespeichert. Werden die Website-Daten gelöscht oder wird ein anderer Browser benutzt,
+  gibt es eine neue ID – dann braucht es einen neuen Key.
+- Alte `RP1.…`-Keys gehen in der Web-App nicht (sie sind meist an kein Gerät gebunden).
+
 ## Bedienung in Kürze
 
 - **Projekt** (oben links): pro Spiel oder Training ein Projekt. Darin können mehrere Videos liegen.

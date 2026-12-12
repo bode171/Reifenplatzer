@@ -24,6 +24,7 @@ for (const f of fs.readdirSync(path.join(SRC, 'js'))) if (f.endsWith('.js')) cop
 // Web-Teile
 fs.writeFileSync(path.join(OUT, 'js', 'web-api.js'), fs.readFileSync(path.join(WEB, 'web-api.js'), 'utf8').replace('__VERSION__', version));
 copy(path.join(WEB, 'web.css'), 'web.css');
+copy(path.join(WEB, 'lizenz-web.js'), path.join('js', 'lizenz-web.js'));
 for (const f of fs.readdirSync(path.join(WEB, 'icons'))) copy(path.join(WEB, 'icons', f), f);
 
 // index.html anpassen
@@ -43,7 +44,7 @@ const head = [
 html = html.replace(/(<meta charset="utf-8">)/, '$1\n' + head);
 html = html.replace(/(<title>TAGGO<\/title>)/, '$1\n  <meta name="claude:search" content="TAGGO is a video analysis app for ice hockey coaches, like Dartfish: tag scenes while a game video plays, draw and add text on the video, review clips sorted by tag, present them beside a large video, compare two videos side by side and see statistics. Dark or light look, works on tablet, phone and computer.">');
 html = html.replace(/(<link rel="stylesheet" href="styles.css">)/, '$1\n  <link rel="stylesheet" href="web.css">');
-html = html.replace(/(\s*)<script type="module" src="js\/app.js"><\/script>/, '$1<script src="js/web-api.js"></script>$1<script type="module" src="js/app.js"></script>');
+html = html.replace(/(\s*)<script type="module" src="js\/app.js"><\/script>/, '$1<script src="js/lizenz-web.js"></script>$1<script src="js/web-api.js"></script>$1<script type="module" src="js/app.js"></script>');
 if (!html.includes('web-api.js') || !html.includes('web.css')) throw new Error('index.html konnte nicht angepasst werden');
 fs.writeFileSync(path.join(OUT, 'index.html'), html);
 
