@@ -1799,7 +1799,7 @@ async function showSettings() {
         } }));
       }
       return el('div', { class: 'set-row' }, [el('span', { text: 'Abstand oben (iPad)' }), el('div', {}, [row,
-        el('div', { class: 'muted small', text: 'Verdeckt die Uhrzeit-Leiste oben die Knöpfe? Größeren Wert wählen. Ist oben zu viel Platz, kleineren.' })])]);
+        el('div', { class: 'muted small', text: 'Ist oben unter der Uhrzeit-Leiste etwas milchig oder verdeckt? Größeren Wert wählen. Ist oben zu viel Platz, kleineren. Der Rest wird entsprechend gestaucht.' })])]);
     })() : null,
     el('div', { class: 'set-row' }, [
         el('span', { text: 'Lizenz' }),

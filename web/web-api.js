@@ -497,9 +497,9 @@
   };
   try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
   // ---------------------------------------------------------------- Abstand oben (iPad-Statusleiste)
-  // Auf iPad/iPhone liegt die Statusleiste (Uhrzeit, Akku) bei Home-Bildschirm-Apps über der Seite, und neuere
-  // iPadOS-Versionen machen die Seite zugleich um diese Höhe zu kurz. Darum: oben Platz lassen und die Seite um
-  // genau diesen Wert höher machen. Automatisch – oder fest eingestellt unter ⚙ (wird im Browser gespeichert).
+  // Auf iPad/iPhone liegt die Statusleiste (Uhrzeit, Akku) bei Home-Bildschirm-Apps über der Seite und macht
+  // darunter alles milchig. Darum oben Platz lassen – der Rest der Seite wird entsprechend gestaucht.
+  // Automatisch – oder fest eingestellt unter ⚙ (wird im Browser gespeichert).
   var LAY_KEY = 'taggo-abstand-oben';
   var isIOS2 = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   function isApp() {
@@ -525,7 +525,6 @@
     if (top > 0) {
       root.classList.add('ios-app');
       root.style.setProperty('--sat', top + 'px');
-      root.style.setProperty('--app-h', (window.innerHeight + top) + 'px');
     } else {
       root.classList.remove('ios-app');
       root.style.removeProperty('--sat');
