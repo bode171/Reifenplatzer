@@ -1790,7 +1790,7 @@ async function showSettings() {
     WEB ? el('p', { class: 'muted small', text: 'Web-App: Projekte, Panels und Videos werden im Browser dieses Geräts gespeichert. Zur Sicherung oder für den PC ein Projekt über „Projekt → Export“ speichern.' }) : null,
     WEB && api.setTopInset ? (() => {
       const cur = String(api.getTopInset());
-      const opts = [['auto', 'Auto'], ['0', '0'], ['16', '16'], ['24', '24'], ['32', '32'], ['40', '40']];
+      const opts = [['auto', 'Auto'], ['0', '0'], ['24', '24'], ['32', '32'], ['40', '40'], ['48', '48'], ['56', '56'], ['64', '64'], ['72', '72'], ['80', '80']];
       const row = el('div', { class: 'inset-pick' });
       for (const [v, label] of opts) {
         row.appendChild(el('button', { class: 'btn small' + (cur === v ? ' on' : ''), text: label, onclick: async (e) => {
