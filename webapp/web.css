@@ -109,3 +109,5 @@ body.web #btnConvert { display: none !important; }
 .lic-dev-btns { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .lic-warn { background: rgba(241,196,15,.14); border: 1px solid rgba(241,196,15,.55); border-radius: 8px; padding: 8px 12px; font-size: 13px; line-height: 1.4; }
 .lic-overlay .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+/* iPad/iPhone vom Home-Bildschirm: Höhe aus web-api.js (gleicht die zu kurze Seite neuerer iPadOS-Versionen aus) */
+html.ios-app, html.ios-app body { height: var(--app-h, 100%); }

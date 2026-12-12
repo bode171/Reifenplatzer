@@ -10,6 +10,9 @@ const SRC = path.join(ROOT, 'src');
 const WEB = path.join(ROOT, 'web');
 const OUT = path.join(ROOT, 'webapp');
 const version = require(path.join(ROOT, 'package.json')).version;
+// Stand der Web-App (Datum/Uhrzeit des Bauens) – steht in der Hilfe, damit man sieht, ob das iPad die neueste Fassung hat
+const stand = new Date().toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Berlin' });
+const bust = Date.now().toString(36);
 
 fs.rmSync(OUT, { recursive: true, force: true });
 fs.mkdirSync(path.join(OUT, 'js'), { recursive: true });
@@ -22,7 +25,7 @@ copy(path.join(SRC, 'icon.png'), 'icon.png');
 for (const f of fs.readdirSync(path.join(SRC, 'js'))) if (f.endsWith('.js')) copy(path.join(SRC, 'js', f), path.join('js', f));
 
 // Web-Teile
-fs.writeFileSync(path.join(OUT, 'js', 'web-api.js'), fs.readFileSync(path.join(WEB, 'web-api.js'), 'utf8').replace('__VERSION__', version));
+fs.writeFileSync(path.join(OUT, 'js', 'web-api.js'), fs.readFileSync(path.join(WEB, 'web-api.js'), 'utf8').replace('__VERSION__', version + ' · Stand ' + stand));
 copy(path.join(WEB, 'web.css'), 'web.css');
 copy(path.join(WEB, 'lizenz-web.js'), path.join('js', 'lizenz-web.js'));
 for (const f of fs.readdirSync(path.join(WEB, 'icons'))) copy(path.join(WEB, 'icons', f), f);
@@ -46,6 +49,7 @@ html = html.replace(/(<title>TAGGO<\/title>)/, '$1\n  <meta name="claude:search"
 html = html.replace(/(<link rel="stylesheet" href="styles.css">)/, '$1\n  <link rel="stylesheet" href="web.css">');
 html = html.replace(/(\s*)<script type="module" src="js\/app.js"><\/script>/, '$1<script src="js/lizenz-web.js"></script>$1<script src="js/web-api.js"></script>$1<script type="module" src="js/app.js"></script>');
 if (!html.includes('web-api.js') || !html.includes('web.css')) throw new Error('index.html konnte nicht angepasst werden');
+html = html.replace(/(href|src)="((?:js\/)?[\w.-]+\.(?:css|js))"/g, '$1="$2?v=' + bust + '"');
 fs.writeFileSync(path.join(OUT, 'index.html'), html);
 
 fs.writeFileSync(path.join(OUT, 'manifest.json'), JSON.stringify({
