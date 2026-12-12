@@ -1788,19 +1788,6 @@ async function showSettings() {
     ]),
     el('p', { class: 'muted small', text: 'Dunkel schont die Augen in dunklen Räumen, Hell ist besser bei Tageslicht und auf dem Beamer. Das Video selbst bleibt immer auf schwarzem Grund.' }),
     WEB ? el('p', { class: 'muted small', text: 'Web-App: Projekte, Panels und Videos werden im Browser dieses Geräts gespeichert. Zur Sicherung oder für den PC ein Projekt über „Projekt → Export“ speichern.' }) : null,
-    WEB && api.setTopInset ? (() => {
-      const cur = String(api.getTopInset());
-      const opts = [['auto', 'Auto'], ['0', '0'], ['24', '24'], ['32', '32'], ['40', '40'], ['48', '48'], ['56', '56'], ['64', '64'], ['72', '72'], ['80', '80']];
-      const row = el('div', { class: 'inset-pick' });
-      for (const [v, label] of opts) {
-        row.appendChild(el('button', { class: 'btn small' + (cur === v ? ' on' : ''), text: label, onclick: async (e) => {
-          await api.setTopInset(v);
-          row.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === e.currentTarget));
-        } }));
-      }
-      return el('div', { class: 'set-row' }, [el('span', { text: 'Abstand oben (iPad)' }), el('div', {}, [row,
-        el('div', { class: 'muted small', text: 'Ist oben unter der Uhrzeit-Leiste etwas milchig oder verdeckt? Größeren Wert wählen. Ist oben zu viel Platz, kleineren. Der Rest wird entsprechend gestaucht.' })])]);
-    })() : null,
     el('div', { class: 'set-row' }, [
         el('span', { text: 'Lizenz' }),
         el('div', {}, [

@@ -1,8 +1,8 @@
 /* TAGGO Web – Ergänzungen für Tablet und Handy (Touch). Das Aussehen kommt aus src/styles.css. */
 html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
 body.web { -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent;
-  /* oben: Platz für die Statusleiste von iOS (Uhrzeit, Akku); --sat setzt web-api.js, falls iOS keinen Wert meldet */
-  padding: var(--sat, env(safe-area-inset-top, 0px)) env(safe-area-inset-right, 0px) calc(env(safe-area-inset-bottom, 0px) * 0.5) env(safe-area-inset-left, 0px);
+  /* oben: auf iPad/iPhone Platz für die Statusleiste (html.ios-app, siehe unten) */
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) calc(env(safe-area-inset-bottom, 0px) * 0.5) env(safe-area-inset-left, 0px);
   box-sizing: border-box; display: flex; flex-direction: column; }
 /* Arbeitsfläche füllt genau den Rest unter der Kopfleiste (auch wenn die Kopfleiste kleiner ist oder umbricht) */
 body.web > .topbar { flex: 0 0 auto; }
@@ -109,7 +109,5 @@ body.web #btnConvert { display: none !important; }
 .lic-dev-btns { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .lic-warn { background: rgba(241,196,15,.14); border: 1px solid rgba(241,196,15,.55); border-radius: 8px; padding: 8px 12px; font-size: 13px; line-height: 1.4; }
 .lic-overlay .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
-/* iPad/iPhone vom Home-Bildschirm: Höhe aus web-api.js (gleicht die zu kurze Seite neuerer iPadOS-Versionen aus) */
-html.ios-app, html.ios-app body { height: var(--app-h, 100%); }
-.inset-pick { display: flex; gap: 4px; flex-wrap: wrap; }
-.inset-pick .btn.on { background: var(--orange); color: #111; border-color: var(--orange); }
+/* iPad/iPhone: Statusleiste (Uhrzeit) liegt über der Seite und macht darunter alles milchig -> oben 56 frei, Rest gestaucht */
+html.ios-app body.web { padding-top: 56px; }

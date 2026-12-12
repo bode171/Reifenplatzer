@@ -514,55 +514,11 @@
   } catch (e) {}
 
   // ---------------------------------------------------------------- Abstand oben (iPad-Statusleiste)
-  // Auf iPad/iPhone liegt die Statusleiste (Uhrzeit, Akku) bei Home-Bildschirm-Apps über der Seite und macht
-  // darunter alles milchig. Darum oben Platz lassen – der Rest der Seite wird entsprechend gestaucht.
-  // Automatisch – oder fest eingestellt unter ⚙ (wird im Browser gespeichert).
-  var LAY_KEY = 'taggo-abstand-oben';
-  var isIOS2 = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  function isApp() {
-    return navigator.standalone === true || !!(window.matchMedia && (window.matchMedia('(display-mode: standalone)').matches || window.matchMedia('(display-mode: fullscreen)').matches));
-  }
-  function envTop() {
-    if (!document.body) return 0;
-    var p = document.createElement('div');
-    p.style.cssText = 'position:fixed;top:0;left:0;visibility:hidden;padding-top:env(safe-area-inset-top,0px)';
-    document.body.appendChild(p);
-    var v = parseFloat(getComputedStyle(p).paddingTop) || 0;
-    p.remove();
-    return v;
-  }
-  function layoutSetting() { try { var v = localStorage.getItem(LAY_KEY); return v == null || v === '' || v === 'auto' ? 'auto' : Math.max(0, Math.min(80, Number(v) || 0)); } catch (e) { return 'auto'; } }
-  var layNow = { top: 0, mode: 'auto' };
-  function applyLayout() {
-    if (!document.body) return;
-    var root = document.documentElement, set = layoutSetting(), top;
-    if (set === 'auto') {
-      // 56 = auf dem iPad ausprobiert (Statusleiste samt milchigem Bereich darunter, Dezember 2026)
-      var scrH = window.innerWidth > window.innerHeight ? Math.min(screen.width, screen.height) : Math.max(screen.width, screen.height);
-      var fullScreen = window.innerHeight >= scrH - 30;   // kein Safari-Balken oben -> läuft als App
-      top = (isIOS2 && (isApp() || fullScreen) && envTop() < 20) ? 56 : 0;
-    }
-    else top = set;
-    layNow = { top: top, mode: set };
-    if (top > 0) {
-      root.classList.add('ios-app');
-      root.style.setProperty('--sat', top + 'px');
-    } else {
-      root.classList.remove('ios-app');
-      root.style.removeProperty('--sat');
-      root.style.removeProperty('--app-h');
-    }
-  }
-  try {
-    if (document.body) applyLayout(); else document.addEventListener('DOMContentLoaded', applyLayout);
-    window.addEventListener('resize', function () { setTimeout(applyLayout, 150); });
-    window.addEventListener('orientationchange', function () { setTimeout(applyLayout, 400); });
-  } catch (e) {}
-  window.rp.getTopInset = function () { return layoutSetting(); };
-  window.rp.setTopInset = function (v) { try { localStorage.setItem(LAY_KEY, v === 'auto' ? 'auto' : String(v)); } catch (e) {} applyLayout(); return Promise.resolve(true); };
+  // Auf iPad/iPhone liegt die Statusleiste (Uhrzeit, Akku) über der Seite und macht darunter alles milchig.
+  // Darum lässt TAGGO dort oben 56 Pixel frei (auf dem iPad ausprobiert, Dezember 2026); der Rest wird gestaucht.
+  var isIOS2 = /iPad|iPhone|iPod/.test(navigator.userAgent) || ((/Macintosh/.test(navigator.userAgent) || navigator.platform === 'MacIntel') && navigator.maxTouchPoints > 1);
+  try { if (isIOS2) document.documentElement.classList.add('ios-app'); } catch (e) {}
   window.rp.layoutInfo = function () {
-    return 'Anzeige: Fenster ' + window.innerWidth + '×' + window.innerHeight + ', außen ' + window.outerWidth + '×' + window.outerHeight +
-      ', Bildschirm ' + screen.width + '×' + screen.height + ', sicher oben ' + envTop() + ', App ' + (isApp() ? 'ja' : 'nein') +
-      (navigator.standalone === true ? ' (standalone)' : '') + ', iOS ' + (isIOS2 ? 'ja' : 'nein') + ', Abstand ' + layNow.top + ' (' + layNow.mode + ')';
+    return 'Anzeige: Fenster ' + window.innerWidth + '×' + window.innerHeight + ', Bildschirm ' + screen.width + '×' + screen.height + ', iOS ' + (isIOS2 ? 'ja (Abstand oben 56)' : 'nein');
   };
 })();
