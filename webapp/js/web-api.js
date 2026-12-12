@@ -3,7 +3,7 @@
 // was dort der Hauptprozess macht: Speichern, Videos öffnen, Export.
 (function () {
   'use strict';
-  var WEB_VERSION = '1.9.0 · Stand 12.12., 11:34';
+  var WEB_VERSION = '1.9.0 · Stand 12.12., 11:39';
 
   // ---------------------------------------------------------------- Speicher (IndexedDB)
   var dbp = null, mem = { kv: {}, videos: {} }, noDb = false;
@@ -496,33 +496,52 @@
     onProgress: function (fn) { progressFns.push(fn); return function () { progressFns = progressFns.filter(function (f) { return f !== fn; }); }; }
   };
   try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
-  // iPad/iPhone vom Home-Bildschirm: Die Statusleiste (Uhrzeit, Akku) liegt über der Seite.
-  // Neuere iPadOS-Versionen melden dafür keinen Abstand (env(safe-area-inset-top) = 0) und machen die Seite
-  // gleichzeitig um diese Höhe zu kurz (unten bleibt ein Streifen frei). Dann: oben Platz lassen und die
-  // Seite auf die volle Bildschirmhöhe ziehen.
-  try {
-    var ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-    var app = navigator.standalone === true || (window.matchMedia && (window.matchMedia('(display-mode: standalone)').matches || window.matchMedia('(display-mode: fullscreen)').matches));
-    if (ios && app) {
-      var fixTop = function () {
-        var probe = document.createElement('div');
-        probe.style.cssText = 'position:fixed;top:0;left:0;visibility:hidden;padding-top:env(safe-area-inset-top,0px)';
-        document.body.appendChild(probe);
-        var top = parseFloat(getComputedStyle(probe).paddingTop) || 0;
-        probe.remove();
-        var root = document.documentElement;
-        root.classList.add('ios-app');
-        if (top < 20) root.style.setProperty('--sat', '24px');
-        // Seite zu kurz? (fehlende Höhe = Statusleiste) -> auf volle Fensterhöhe strecken
-        var sw = screen.width, sh = screen.height;
-        var scr = window.innerWidth > window.innerHeight ? Math.min(sw, sh) : Math.max(sw, sh);
-        var h = window.innerHeight;
-        [window.outerHeight || 0, scr].forEach(function (full) { var miss = full - window.innerHeight; if (h === window.innerHeight && miss > 10 && miss < 60) h = full; });
-        root.style.setProperty('--app-h', h + 'px');
-      };
-      if (document.body) fixTop(); else document.addEventListener('DOMContentLoaded', fixTop);
-      window.addEventListener('resize', function () { setTimeout(fixTop, 150); });
-      window.addEventListener('orientationchange', function () { setTimeout(fixTop, 400); });
+  // ---------------------------------------------------------------- Abstand oben (iPad-Statusleiste)
+  // Auf iPad/iPhone liegt die Statusleiste (Uhrzeit, Akku) bei Home-Bildschirm-Apps über der Seite, und neuere
+  // iPadOS-Versionen machen die Seite zugleich um diese Höhe zu kurz. Darum: oben Platz lassen und die Seite um
+  // genau diesen Wert höher machen. Automatisch – oder fest eingestellt unter ⚙ (wird im Browser gespeichert).
+  var LAY_KEY = 'taggo-abstand-oben';
+  var isIOS2 = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  function isApp() {
+    return navigator.standalone === true || !!(window.matchMedia && (window.matchMedia('(display-mode: standalone)').matches || window.matchMedia('(display-mode: fullscreen)').matches));
+  }
+  function envTop() {
+    if (!document.body) return 0;
+    var p = document.createElement('div');
+    p.style.cssText = 'position:fixed;top:0;left:0;visibility:hidden;padding-top:env(safe-area-inset-top,0px)';
+    document.body.appendChild(p);
+    var v = parseFloat(getComputedStyle(p).paddingTop) || 0;
+    p.remove();
+    return v;
+  }
+  function layoutSetting() { try { var v = localStorage.getItem(LAY_KEY); return v == null || v === '' || v === 'auto' ? 'auto' : Math.max(0, Math.min(80, Number(v) || 0)); } catch (e) { return 'auto'; } }
+  var layNow = { top: 0, mode: 'auto' };
+  function applyLayout() {
+    if (!document.body) return;
+    var root = document.documentElement, set = layoutSetting(), top;
+    if (set === 'auto') top = (isIOS2 && isApp() && envTop() < 20) ? 24 : 0;
+    else top = set;
+    layNow = { top: top, mode: set };
+    if (top > 0) {
+      root.classList.add('ios-app');
+      root.style.setProperty('--sat', top + 'px');
+      root.style.setProperty('--app-h', (window.innerHeight + top) + 'px');
+    } else {
+      root.classList.remove('ios-app');
+      root.style.removeProperty('--sat');
+      root.style.removeProperty('--app-h');
     }
+  }
+  try {
+    if (document.body) applyLayout(); else document.addEventListener('DOMContentLoaded', applyLayout);
+    window.addEventListener('resize', function () { setTimeout(applyLayout, 150); });
+    window.addEventListener('orientationchange', function () { setTimeout(applyLayout, 400); });
   } catch (e) {}
+  window.rp.getTopInset = function () { return layoutSetting(); };
+  window.rp.setTopInset = function (v) { try { localStorage.setItem(LAY_KEY, v === 'auto' ? 'auto' : String(v)); } catch (e) {} applyLayout(); return Promise.resolve(true); };
+  window.rp.layoutInfo = function () {
+    return 'Anzeige: Fenster ' + window.innerWidth + '×' + window.innerHeight + ', außen ' + window.outerWidth + '×' + window.outerHeight +
+      ', Bildschirm ' + screen.width + '×' + screen.height + ', sicher oben ' + envTop() + ', App ' + (isApp() ? 'ja' : 'nein') +
+      (navigator.standalone === true ? ' (standalone)' : '') + ', iOS ' + (isIOS2 ? 'ja' : 'nein') + ', Abstand ' + layNow.top + ' (' + layNow.mode + ')';
+  };
 })();

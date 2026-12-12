@@ -1755,7 +1755,7 @@ $('#btnHelp').addEventListener('click', async () => {
     el('h2', { text: 'TAGGO – Hilfe' }),
     el('p', { class: 'muted', html: 'So geht’s: <b>Projekt</b> anlegen → <b>Video hinzufügen</b> → beim Abspielen auf die <b>Tag-Buttons</b> klicken. Jeder Klick erzeugt einen Clip (Zeit davor/danach je Button einstellbar). Danach Zusätze wie Spieler oder Bewertung anklicken. Zum Zeichnen das Video anhalten und links ein Werkzeug wählen. Zeichnungen werden an dieser Stelle gespeichert und beim Abspielen gezeigt.' }),
     el('div', { class: 'help-grid' }, rows.flatMap(([k, d]) => [el('div', {}, [el('kbd', { text: k })]), el('div', { text: d })])),
-    el('p', { class: 'muted small', html: WEB ? `Web-App ${esc(info.version)} · Daten im Browser dieses Geräts – zur Sicherung Projekte über „Projekt → Export“ speichern.` : `Version ${esc(info.version)} · ffmpeg ${info.ffmpeg ? 'bereit' : '<b style="color:#ff8a80">fehlt</b>'} · Daten: ${esc(info.dataDir)}` }),
+    el('p', { class: 'muted small', html: WEB ? `Web-App ${esc(info.version)} · Daten im Browser dieses Geräts – zur Sicherung Projekte über „Projekt → Export“ speichern.${api.layoutInfo ? '<br>' + esc(api.layoutInfo()) : ''}` : `Version ${esc(info.version)} · ffmpeg ${info.ffmpeg ? 'bereit' : '<b style="color:#ff8a80">fehlt</b>'} · Daten: ${esc(info.dataDir)}` }),
     el('div', { class: 'actions' }, [
       WEB ? null : el('button', { class: 'btn', text: 'Datenordner öffnen', onclick: () => api.openDataDir() }),
       el('button', { class: 'btn primary', text: 'Schließen', onclick: closeModal })
@@ -1788,6 +1788,19 @@ async function showSettings() {
     ]),
     el('p', { class: 'muted small', text: 'Dunkel schont die Augen in dunklen Räumen, Hell ist besser bei Tageslicht und auf dem Beamer. Das Video selbst bleibt immer auf schwarzem Grund.' }),
     WEB ? el('p', { class: 'muted small', text: 'Web-App: Projekte, Panels und Videos werden im Browser dieses Geräts gespeichert. Zur Sicherung oder für den PC ein Projekt über „Projekt → Export“ speichern.' }) : null,
+    WEB && api.setTopInset ? (() => {
+      const cur = String(api.getTopInset());
+      const opts = [['auto', 'Auto'], ['0', '0'], ['16', '16'], ['24', '24'], ['32', '32'], ['40', '40']];
+      const row = el('div', { class: 'inset-pick' });
+      for (const [v, label] of opts) {
+        row.appendChild(el('button', { class: 'btn small' + (cur === v ? ' on' : ''), text: label, onclick: async (e) => {
+          await api.setTopInset(v);
+          row.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === e.currentTarget));
+        } }));
+      }
+      return el('div', { class: 'set-row' }, [el('span', { text: 'Abstand oben (iPad)' }), el('div', {}, [row,
+        el('div', { class: 'muted small', text: 'Verdeckt die Uhrzeit-Leiste oben die Knöpfe? Größeren Wert wählen. Ist oben zu viel Platz, kleineren.' })])]);
+    })() : null,
     el('div', { class: 'set-row' }, [
         el('span', { text: 'Lizenz' }),
         el('div', {}, [
