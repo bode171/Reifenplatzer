@@ -103,4 +103,4 @@ body.web #btnConvert { display: none !important; }
 .lic-overlay .lic-box { margin: auto; }
 .lic-dev-btns { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .lic-warn { background: rgba(241,196,15,.14); border: 1px solid rgba(241,196,15,.55); border-radius: 8px; padding: 8px 12px; font-size: 13px; line-height: 1.4; }
-.lic-overlay .actions { justify-content: flex-end; }
+.lic-overlay .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
