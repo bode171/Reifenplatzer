@@ -8,6 +8,7 @@ import { initCompare } from './compare.js';
 import { initStats, buildCsv, buildReportHtml } from './stats.js';
 import { initPanelEditor } from './panels.js';
 import { initPresent } from './present.js';
+import { createAnalyzer, evaluate, grabFrames, sampleColor, STEP } from './autotag.js';
 
 const api = window.rp;
 const WEB = !!api.web; // true = läuft als Web-App (iPad/Android), nicht als Windows-Programm
@@ -20,7 +21,7 @@ const S = {
   settings: {},
   videoId: null,
   selectedId: null,
-  filter: { tag: '', desc: '', video: '', fav: false },
+  filter: { tag: '', desc: '', video: '', fav: false, auto: false },
   playing: null,          // { queue: [eventIds], idx, busy }
   running: {},            // Dauer-Buttons: buttonId -> eventId
   undo: [],
@@ -140,7 +141,8 @@ function filteredEvents() {
     .filter((e) => (!f.tag || e.label === f.tag)
       && (!f.desc || (e.desc || []).some((d) => descKey(d) === f.desc))
       && (!f.video || f.video !== 'current' || e.videoId === S.videoId)
-      && (!f.fav || e.fav))
+      && (!f.fav || e.fav)
+      && (!f.auto || e.auto))
     .sort((a, b) => (order.indexOf(a.videoId) - order.indexOf(b.videoId)) || (a.start - b.start));
 }
 
@@ -1311,11 +1313,29 @@ $('#filterTag').addEventListener('change', (e) => { S.filter.tag = e.target.valu
 $('#filterDesc').addEventListener('change', (e) => { S.filter.desc = e.target.value; renderClipList(); });
 $('#filterVideo').addEventListener('change', (e) => { S.filter.video = e.target.value; renderClipList(); });
 $('#filterFav').addEventListener('click', () => { S.filter.fav = !S.filter.fav; $('#filterFav').classList.toggle('on', S.filter.fav); renderClipList(); });
+$('#filterAuto').addEventListener('click', () => { S.filter.auto = !S.filter.auto; $('#filterAuto').classList.toggle('on', S.filter.auto); renderClipList(); });
+// Alle gerade angezeigten (gefilterten) Clips löschen – z. B. alle automatischen Bullys
+$('#btnDelShown').addEventListener('click', async () => {
+  const evs = filteredEvents();
+  if (!evs.length) return;
+  const ok = await api.confirm({ message: `${evs.length} angezeigte Clips löschen?`, detail: 'Gelöscht werden genau die Clips, die gerade in der Liste stehen (nach Filter). Strg+Z macht es rückgängig.', buttons: ['Löschen', 'Abbrechen'] });
+  if (ok !== 0) return;
+  pushUndo();
+  const ids = new Set(evs.map((e) => e.id));
+  S.project.events = S.project.events.filter((e) => !ids.has(e.id));
+  if (ids.has(S.selectedId)) S.selectedId = null;
+  saveProject();
+  refreshAnalyse();
+  toast(`${ids.size} Clips gelöscht – Strg+Z macht es rückgängig.`);
+});
 
 function renderClipList() {
   const list = $('#clipList');
   const evs = filteredEvents();
   $('#clipCount').textContent = `(${evs.length}${evs.length !== (S.project?.events.length || 0) ? ' von ' + S.project.events.length : ''})`;
+  const f = S.filter;
+  $('#btnDelShown').classList.toggle('hidden', !(evs.length && (f.tag || f.desc || f.video || f.fav || f.auto)));
+  $('#btnDelShown').title = `Alle ${evs.length} angezeigten Clips löschen`;
   list.innerHTML = '';
   if (!evs.length) {
     list.appendChild(el('div', { class: 'empty', html: S.project?.events.length ? 'Kein Clip passt zum Filter.' : 'Noch keine Clips.<br>Video abspielen und oben auf einen Tag-Button klicken.' }));
@@ -1329,7 +1349,8 @@ function renderClipList() {
     const row = el('div', { class: 'clip-row' + (e.id === S.selectedId ? ' sel' : '') + (e.id === playingId ? ' playing' : '') }, [
       el('div', { class: 'bar', style: { background: e.color } }),
       el('div', {}, [
-        el('div', { class: 't1', text: e.label + (e.open ? ' (läuft …)' : '') }),
+        el('div', { class: 't1' }, [e.auto ? el('span', { class: 'auto', title: 'Automatisch erzeugt', text: '✨' }) : null, e.label + (e.open ? ' (läuft …)' : ''),
+          e.check ? el('span', { class: 'check', title: 'Von TAGGO vermutet – bitte kurz prüfen', text: 'Vorschlag' }) : null]),
         el('div', { class: 't2', text: `${multiVid ? 'Video ' + vidIdx + ' · ' : ''}${fmtTime(e.t, false)} · ${fmtDur(e.end - e.start)}${e.note ? ' · ✎ ' + e.note : ''}` }),
         (e.desc || []).length ? el('div', { class: 'tags' }, e.desc.map((d) => el('span', { text: d.v, title: d.g }))) : null
       ]),
@@ -1748,6 +1769,7 @@ $('#btnHelp').addEventListener('click', async () => {
     ['Vergleich', '▶︎ Beide starten = beide Videos gleichzeitig, ⟲ Startpunkte = beide zurück auf den Startpunkt'],
     ['⚙ Einstellungen', 'Hell oder Dunkel, Lizenz anzeigen und ändern'],
     ['Textfeld', 'Werkzeug T: ins Video klicken = neues Textfeld, auf ein Textfeld klicken = bearbeiten'],
+    ['✨ Auto-Tag', 'TAGGO taggt selbst: offensiv/defensiv, Bullys, Tor-Vorschläge. ✨-Filter zeigt nur diese Clips, 🗑 löscht alle angezeigten (Strg+Z = zurück). „Vor-/Nachlauf …“ beim Clip ändert alle Clips dieses Tags'],
     ['Follow ⌖', 'Video anhalten, Spieler antippen (oder Rahmen ziehen), Nummer/Farbe wählen. Mehrere: „+ Weiterer Spieler“, dann Verfolgen starten (Enter). Kreuz daneben = Spieler oben wählen und antippen. Esc = fertig'],
     ['Panel-Tasten', 'Jeder Tag-Button kann eine eigene Taste haben (Tag-Panels → Bearbeiten). Panel-Tasten haben Vorrang.']
   ];
@@ -1762,6 +1784,200 @@ $('#btnHelp').addEventListener('click', async () => {
     ].filter(Boolean))
   ]), { wide: true });
 });
+
+// ------------------------------------------------------------------ Automatisch taggen (Beta)
+// TAGGO sieht sich das Video in kleinen Bildern an und legt Clips an: offensiv/defensiv, Bullys, Tor-Vorschläge.
+// Die Clips nutzen die Buttons des Panels (Vor- und Nachlauf dort einstellbar); fehlende Buttons werden angelegt.
+const AUTO_COLORS = ['#2f8cff', '#e74c3c', '#f1c40f', '#2ecc71', '#111111', '#ffffff', '#ff7a1a', '#9b59b6'];
+const AT = { run: null };
+
+// Button im aktuellen Panel suchen (Name, Groß/klein egal) oder anlegen
+function autoButton(label, color, lead, lag, alt = []) {
+  const p = panel();
+  const names = [label, ...alt].map((x) => x.toLowerCase());
+  let b = p.buttons.find((x) => names.includes(String(x.label).toLowerCase()));
+  if (!b) {
+    b = { id: uid('b'), label, color, key: '', lead, lag, mode: 'fix' };
+    p.buttons.push(b);
+    savePanels();
+    renderTagButtons();
+  }
+  return b;
+}
+
+// Farbe durch Antippen im Video wählen
+function pickColorFromVideo() {
+  return new Promise((resolve) => {
+    if (!currentVideo() || !video.videoWidth) { resolve(null); return; }
+    pause();
+    document.body.classList.add('picking-color');
+    toast('Tippe im Video auf das <b>Trikot eines Spielers deines Teams</b>.', 6000);
+    const onDown = (e) => {
+      e.preventDefault(); e.stopPropagation();
+      stage.removeEventListener('pointerdown', onDown, true);
+      document.body.classList.remove('picking-color');
+      const box = stage.getBoundingClientRect();
+      const vr = videoRect(video, box.width, box.height);
+      const nx = (e.clientX - box.left - vr.x) / vr.w, ny = (e.clientY - box.top - vr.y) / vr.h;
+      if (nx < 0 || nx > 1 || ny < 0 || ny > 1) { resolve(null); return; }
+      try { resolve(sampleColor(video, nx, ny)); } catch (err) { resolve(null); }
+    };
+    stage.addEventListener('pointerdown', onDown, true);
+  });
+}
+
+function openAutoTag(preset = {}) {
+  const v = currentVideo();
+  if (!v || S.missing || !duration()) { toast('Bitte zuerst ein Video laden.'); return; }
+  if (AT.run) { toast('Die automatische Analyse läuft schon.'); return; }
+  const st = { color: preset.color || S.settings.autoColor || AUTO_COLORS[0], phases: preset.phases ?? true, faceoffs: preset.faceoffs ?? true, goals: preset.goals ?? true };
+  const sw = el('div', { class: 'row' });
+  const colorInp = el('input', { type: 'color', value: st.color, title: 'Eigene Farbe wählen' });
+  const drawSw = () => {
+    sw.innerHTML = '';
+    for (const c of AUTO_COLORS) sw.appendChild(el('button', { class: 'swatch' + (c.toLowerCase() === st.color.toLowerCase() ? ' on' : ''), style: { background: c }, title: c, onclick: () => { st.color = c; colorInp.value = c; drawSw(); } }));
+    sw.appendChild(colorInp);
+    sw.appendChild(el('button', { class: 'btn small', text: '🎯 Im Video antippen', onclick: async () => {
+      closeModal();
+      const c = await pickColorFromVideo();
+      openAutoTag({ ...st, color: c || st.color });
+    } }));
+  };
+  colorInp.addEventListener('input', () => { st.color = colorInp.value; drawSw(); });
+  drawSw();
+  const chk = (key, text) => el('label', { class: 'chk' }, [el('input', { type: 'checkbox', checked: st[key], onchange: (e) => { st[key] = e.target.checked; } }), text]);
+  openModal(el('div', { class: 'auto-dlg' }, [
+    el('h2', { text: '✨ Automatisch taggen (Beta)' }),
+    el('p', { class: 'muted', html: `TAGGO sieht sich <b>${esc(v.name)}</b> an und legt die Clips selbst an. Du kannst danach jeden Clip prüfen, löschen oder Vor-/Nachlauf ändern.` }),
+    el('div', { class: 'row' }, [el('span', { class: 'lbl', text: 'Trikotfarbe deines Teams' }), sw]),
+    el('p', { class: 'muted small', text: 'Am genauesten: Video an einer Stelle anhalten, an der ein eigener Spieler gut zu sehen ist, und „Im Video antippen“. Die Spielrichtung erkennt TAGGO selbst am eigenen Torwart – auch den Seitenwechsel nach jedem Drittel.' }),
+    el('div', {}, [
+      chk('phases', 'Mein Team offensiv / defensiv'),
+      chk('faceoffs', 'Alle Bullys (mit Ort)'),
+      chk('goals', 'Tor und Gegentor (als Vorschlag zum Prüfen)')
+    ]),
+    el('p', { class: 'muted small', text: `Dauer etwa ${WEB ? '15–40' : '5–15'} Minuten pro Spiel. Du siehst den Fortschritt unten und kannst jederzeit abbrechen – Gefundenes bleibt erhalten.${WEB ? ' TAGGO dabei geöffnet und den Bildschirm an lassen.' : ''}` }),
+    el('div', { class: 'actions' }, [
+      el('button', { class: 'btn', text: 'Abbrechen', onclick: closeModal }),
+      el('button', { class: 'btn primary', text: '✨ Starten', onclick: () => {
+        if (!st.phases && !st.faceoffs && !st.goals) { toast('Bitte mindestens eine Sache auswählen.'); return; }
+        closeModal();
+        S.settings.autoColor = st.color; saveSettings();
+        runAutoTag(v, st);
+      } })
+    ])
+  ]));
+}
+$('#btnAutoTag').addEventListener('click', () => openAutoTag());
+
+function autoProgressBox(onCancel) {
+  const fill = el('div', { class: 'fill' });
+  const pctEl = el('b', { text: '0 %' });
+  const info = el('div', { class: 'info', text: 'Video wird geöffnet …' });
+  const box = el('div', { class: 'auto-prog' }, [
+    el('div', { class: 'ttl' }, ['✨ Automatisch taggen … ', pctEl]),
+    el('button', { class: 'btn small', text: 'Abbrechen', onclick: onCancel }),
+    el('div', { class: 'track' }, [fill]),
+    info
+  ]);
+  document.body.appendChild(box);
+  return {
+    set(p, text) { const v = Math.max(0, Math.min(100, Math.round(p * 100))); fill.style.width = v + '%'; pctEl.textContent = v + ' %'; if (text) info.textContent = text; },
+    remove() { box.remove(); }
+  };
+}
+
+async function runAutoTag(v, st) {
+  const ctl = new AbortController();
+  const runId = uid('auto');
+  AT.run = { ctl, runId };
+  const bar = autoProgressBox(() => ctl.abort());
+  pushUndo();   // Strg+Z entfernt alles, was dieser Lauf angelegt hat
+  const btns = {
+    off: st.phases && autoButton('Offensiv', '#16a085', 2, 2, ['Offensive']),
+    def: st.phases && autoButton('Defensiv', '#8e44ad', 2, 2, ['Defensive']),
+    fo: st.faceoffs && autoButton('Bully', '#2f8cff', 3, 6),
+    goal: st.goals && autoButton('Tor', '#2ecc71', 15, 5),
+    against: st.goals && autoButton('Gegentor', '#e74c3c', 15, 5)
+  };
+  const dur = v.duration || duration();
+  const az = createAnalyzer({ myColor: st.color });
+  const t0 = performance.now();
+  let found = { fo: 0, goals: 0, off: 0, def: 0 };
+
+  // Ergebnisse (neu) in die Clip-Liste schreiben – passiert zwischendurch und am Ende
+  const apply = (res) => {
+    S.project.events = S.project.events.filter((e) => e.autoRun !== runId);
+    const mk = (b, t, start, end, extra = {}) => {
+      const ev = { id: uid('e'), videoId: v.id, tagId: b.id, label: b.label, color: b.color, t,
+        start: Math.max(0, start - (+b.lead || 0)), end: Math.min(dur, end + (+b.lag || 0)),
+        desc: [], note: '', fav: false, auto: true, autoRun: runId, tEnd: end, ...extra };
+      if (ev.end - ev.start < 0.5) ev.end = Math.min(dur, ev.start + 0.5);
+      S.project.events.push(ev);
+    };
+    if (btns.off) for (const p of res.offense) mk(btns.off, p.start, p.start, p.end);
+    if (btns.def) for (const p of res.defense) mk(btns.def, p.start, p.start, p.end);
+    if (btns.fo) for (const f of res.faceoffs) mk(btns.fo, f.t, f.t, f.t, { desc: [{ g: 'Bully-Ort', v: f.zone }] });
+    if (btns.goal) for (const g of res.goals) mk(g.mine ? btns.goal : btns.against, g.t, g.t, g.t, { check: true, note: 'Vorschlag – bitte prüfen' });
+    found = { fo: res.faceoffs.length, goals: res.goals.length, off: res.offense.length, def: res.defense.length };
+    renderClipList(); refreshFilters(); timeline.render();
+  };
+  const summary = () => [st.faceoffs ? `${found.fo} Bullys` : '', st.goals ? `${found.goals} Tor-Vorschläge` : '', st.phases ? `${found.off} offensiv, ${found.def} defensiv` : ''].filter(Boolean).join(' · ');
+
+  let lastEval = 0, error = null;
+  try {
+    const url = await api.fileUrl(v.path);
+    for await (const fr of grabFrames(url, { step: STEP, signal: ctl.signal })) {
+      az.push(fr.t, fr.data);
+      const p = fr.t / (fr.duration || dur);
+      const el2 = (performance.now() - t0) / 1000;
+      const rest = p > 0.02 ? Math.max(0, el2 / p - el2) : 0;
+      const restTxt = p > 0.02 ? (rest > 90 ? `noch ca. ${Math.round(rest / 60)} Min` : `noch ca. ${Math.max(5, Math.round(rest / 5) * 5)} s`) : 'Restzeit wird berechnet …';
+      // alle ~3 Spielminuten Zwischenstand auswerten (Clips erscheinen schon während der Analyse)
+      if (fr.t - lastEval > 180) { lastEval = fr.t; apply(evaluate(az.frames())); }
+      bar.set(p, `Bei ${fmtTime(fr.t, false)} von ${fmtTime(dur, false)} · ${summary() || 'sucht …'} · ${restTxt}`);
+    }
+  } catch (e) { error = e; }
+  try { apply(evaluate(az.frames())); } catch (e) { error = error || e; }
+  bar.remove();
+  AT.run = null;
+  saveProject();
+  refreshAnalyse();
+  if (error) toast('Automatisch taggen abgebrochen: ' + esc(error.message), 8000);
+  else toast(`✨ ${ctl.signal.aborted ? 'Abgebrochen – bis dahin gefunden' : 'Fertig'}: ${summary()}. Mit dem ✨-Filter siehst du nur diese Clips.`, 9000);
+}
+
+// Vor- und Nachlauf für alle Clips eines Tags auf einmal ändern
+function editLeadLag() {
+  const ev = evById(S.selectedId);
+  if (!ev) return;
+  const btn = S.panels.flatMap((p) => p.buttons).find((b) => b.id === ev.tagId) || S.panels.flatMap((p) => p.buttons).find((b) => b.label === ev.label);
+  const same = S.project.events.filter((e) => e.label === ev.label && !e.open);
+  const lead = el('input', { type: 'number', min: 0, max: 120, step: 1, value: btn ? +btn.lead || 0 : Math.round(ev.t - ev.start) });
+  const lag = el('input', { type: 'number', min: 0, max: 120, step: 1, value: btn ? +btn.lag || 0 : Math.round(ev.end - (ev.tEnd ?? ev.t)) });
+  const doIt = () => {
+    const a = Math.max(0, +lead.value || 0), b = Math.max(0, +lag.value || 0);
+    pushUndo();
+    for (const e of same) {
+      const d = vidById(e.videoId)?.duration || Infinity;
+      e.start = Math.max(0, e.t - a);
+      e.end = Math.min(d, (e.tEnd ?? e.t) + b);
+      if (e.end - e.start < 0.5) e.end = e.start + 0.5;
+    }
+    if (btn) { btn.lead = a; btn.lag = b; savePanels(); renderTagButtons(); }
+    closeModal();
+    saveProject(); renderClipList(); timeline.render();
+    toast(`Vor-/Nachlauf für ${same.length} „${esc(ev.label)}“-Clips geändert – Strg+Z macht es rückgängig.`);
+  };
+  openModal(el('div', { class: 'auto-dlg' }, [
+    el('h2', { text: `Vor- und Nachlauf: ${ev.label}` }),
+    el('p', { class: 'muted', text: `Gilt für alle ${same.length} Clips „${ev.label}“ und für künftige Clips dieses Buttons. Mehr Vorlauf = man sieht, wie die Situation entstanden ist.` }),
+    el('div', { class: 'row' }, [el('span', { class: 'lbl', text: 'Vorlauf (Sekunden davor)' }), lead]),
+    el('div', { class: 'row' }, [el('span', { class: 'lbl', text: 'Nachlauf (Sekunden danach)' }), lag]),
+    el('div', { class: 'actions' }, [el('button', { class: 'btn', text: 'Abbrechen', onclick: closeModal }), el('button', { class: 'btn primary', text: 'Für alle übernehmen', onclick: doIt })])
+  ]));
+}
+$('#ceLeadLag').addEventListener('click', editLeadLag);
 
 // ------------------------------------------------------------------ Einstellungen
 function applyTheme() {

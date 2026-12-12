@@ -62,6 +62,14 @@ Das prüft `npm test` vor jedem Bau automatisch.
 **Keygen:** zeigt alle ausgestellten Keys (Doppelklick kopiert), exportiert sie als CSV und sichert alles auf einen USB-Stick.
 Liegt der Lizenz-Ordner woanders, einfach **Ordner ändern …** klicken. Standard: `DokumenteReifenplatzer-Lizenz`.
 
+**Key sperren oder löschen (ab 1.10.0):** In der Key-Liste hat jede Zeile **Sperren** und **Löschen**.
+- **Sperren:** Der Key funktioniert nicht mehr – am PC nach dem nächsten Start bzw. spätestens nach 6 Stunden, in der Web-App beim nächsten Öffnen.
+  **Entsperren** macht es rückgängig. Dafür lädt der Keygen eine Sperrliste zu GitHub hoch (nur unlesbare Kennungen, keine Namen).
+  Einmalig nötig: **GitHub-Zugang …** im Keygen – dort steht Schritt für Schritt, wie man den Zugang (Token) erstellt.
+  Ohne Internet merkt sich der Keygen die Sperre und lädt sie später hoch („ausstehend“).
+- **Löschen:** entfernt den Key nur aus der Liste im Keygen. Der Key selbst funktioniert weiter – soll er nicht mehr gehen, erst sperren.
+- Am PC wirkt das Sperren erst ab Version 1.10.0 (älteren Versionen fehlt die Prüfung). Die Web-App ist immer aktuell.
+
 **Wichtig:** Keys können nur mit der Datei `privater-schluessel.pem` im Lizenz-Ordner erstellt werden.
 Diese Datei **niemals weitergeben und nie auf GitHub hochladen**, aber unbedingt **sichern** (Keygen → *Sichern (USB-Stick) …*).
 Geht sie verloren, können keine neuen Keys mehr erstellt werden.
@@ -106,6 +114,16 @@ Auch sie startet nur mit einem Key – derselbe Keygen, dieselben Keys, ebenfall
 - **Rücksprung-Marker (↩):** Wer beim Taggen zwischendurch einen Clip anschaut, landet mit **R** oder dem grünen Knopf **↩ 25:43** wieder an der Stelle, wo er war.
   TAGGO merkt sich die Stelle automatisch, sobald ein Clip angeklickt wird. Mit 📍 (Umschalt + R) lässt sich der Marker auch selbst setzen.
   Der Marker ist in der Zeitleiste grün zu sehen und bleibt im Projekt gespeichert.
+- **✨ Auto-Tag (Beta):** Oben neben „Video hinzufügen“. Trikotfarbe des eigenen Teams wählen (am besten im Video antippen),
+  auswählen, was gesucht wird: **offensiv/defensiv**, **Bullys** (mit Ort: Mitte, Angriffs-/Verteidigungsdrittel, neutrale Zone)
+  und **Tor/Gegentor**. TAGGO sieht sich dann das ganze Video an (am PC ca. 5–15 Minuten pro Spiel). Unten läuft ein Balken mit
+  Restzeit; die Clips erscheinen schon während der Analyse. **Abbrechen** behält, was bis dahin gefunden wurde.
+  - Die Spielrichtung erkennt TAGGO am eigenen Torwart, für jedes Drittel neu (Seitenwechsel).
+  - Tore sind nur **Vorschläge** (gelb markiert): Ein Mittelbully mitten im Drittel deutet auf ein Tor – kann aber auch nach einer Fehlentscheidung kommen. Bitte kurz prüfen.
+  - Automatische Clips haben ein ✨. Der ✨-Filter zeigt nur diese. Mit 🗑 neben den Filtern werden **alle gerade angezeigten Clips** gelöscht
+    (z. B. Filter „Bully“ + ✨ = alle automatischen Bullys). Strg+Z macht es rückgängig. Einzelne Clips wie immer mit Entf.
+  - **Vor-/Nachlauf …** (unten beim markierten Clip): ändert Sekunden davor/danach für **alle Clips dieses Tags** auf einmal – so sieht man, wie eine Situation entstanden ist.
+  - Funktioniert am besten mit einer festen Kamera von der Tribüne, die dem Spiel folgt (keine TV-Übertragung mit Schnitten und Wiederholungen).
 - **Präsentation:** erst in der Analyse taggen und zeichnen, dann im Reiter **Präsentation** zeigen. Links stehen alle Clips gut lesbar nach Tags geordnet, rechts läuft das Video so groß wie möglich.
   Klick auf einen Clip = abspielen, ▶︎ neben einem Tag = alle Clips dieses Tags, ↑/↓ = Clip wechseln, **F** = Vollbild, **B** = Liste ein/aus.
 - **Vergleich:** zwei Videos oder Clips nebeneinander oder übereinander. **▶︎ Beide starten** startet beide Videos im selben Moment, **⟲ Startpunkte** setzt beide auf ihren Startpunkt zurück. Bildgenau weiterschalten, synchron oder einzeln.

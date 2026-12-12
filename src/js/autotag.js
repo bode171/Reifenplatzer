@@ -1,0 +1,309 @@
+// TAGGO – Automatisch taggen (Beta)
+//
+// Erkennt in einem Spielvideo ohne Internet:
+//   • wann das eigene Team offensiv (im Angriffsdrittel) oder defensiv (im eigenen Drittel) ist
+//   • Bullys (Spiel steht still, dann geht es schlagartig los) – mit Ort (Mitte, Angriffs-, Verteidigungsdrittel …)
+//   • Tor / Gegentor als VORSCHLAG: Mittelbully mitten im Drittel nach längerer Unterbrechung
+//     (Achtung: auch nach einer Fehlentscheidung kann es ein Mittelbully geben – darum nur Vorschlag)
+//
+// So funktioniert es (vereinfacht):
+//   • Das Video wird in kleinen Bildern (160×90) alle 0,4 s angesehen.
+//   • Kameraschwenk: Wie weit sich das Bild verschiebt, ergibt die Kameraposition. Daraus und aus der Stelle,
+//     an der sich im Bild am meisten bewegt, folgt, wo auf dem Eis gespielt wird (links … rechts).
+//   • Spielrichtung: Der eigene Torwart steht (im Gegensatz zu den Feldspielern) meist still. Am Ende des Eises,
+//     an dem viel stillstehende Farbe des eigenen Teams zu sehen ist, steht das eigene Tor. Das wird für jeden
+//     Abschnitt (Drittel, getrennt durch lange Pausen) neu bestimmt – so ist der Seitenwechsel automatisch drin.
+//
+// Die Rechnungen (analyze…) sind reine Funktionen ohne Browser – sie lassen sich in Node testen.
+
+export const FW = 160, FH = 90;      // Größe der Analysebilder
+export const STEP = 0.4;             // Abstand der Analysebilder in Sekunden
+
+// ------------------------------------------------------------------ Farben
+export function hexToRgb(hex) {
+  const h = String(hex || '#2f8cff').replace('#', '');
+  const f = h.length === 3 ? h.split('').map((c) => c + c).join('') : h.padEnd(6, '0');
+  return [parseInt(f.slice(0, 2), 16), parseInt(f.slice(2, 4), 16), parseInt(f.slice(4, 6), 16)];
+}
+// Ähnlichkeit zur Trikotfarbe: Farbton zählt stärker als Helligkeit (Hallenlicht schwankt)
+function colorMatcher(rgb) {
+  const [R, G, B] = rgb;
+  const sum = R + G + B + 1;
+  const cr = R / sum, cg = G / sum;
+  const bright = sum / 3;
+  const grey = Math.max(R, G, B) - Math.min(R, G, B) < 40;   // Weiß, Schwarz, Grau: Helligkeit entscheidet
+  return (r, g, b) => {
+    const s = r + g + b + 1;
+    if (grey) {
+      const sat = Math.max(r, g, b) - Math.min(r, g, b);
+      return sat < 45 && Math.abs(s / 3 - bright) < (bright > 170 ? 22 : 45);
+    }
+    const dr = r / s - cr, dg = g / s - cg;
+    return dr * dr + dg * dg < 0.0028 && Math.abs(s / 3 - bright) < 90;
+  };
+}
+
+// ------------------------------------------------------------------ ein Bild
+// rgba: Uint8ClampedArray (FW×FH×4). Liefert Grauwerte und Maske der Trikotfarbe.
+function prep(rgba, match) {
+  const n = FW * FH;
+  const gray = new Uint8Array(n), mine = new Uint8Array(n);
+  for (let i = 0, o = 0; i < n; i++, o += 4) {
+    const r = rgba[o], g = rgba[o + 1], b = rgba[o + 2];
+    gray[i] = (r * 77 + g * 151 + b * 28) >> 8;
+    mine[i] = match(r, g, b) ? 1 : 0;
+  }
+  return { gray, mine };
+}
+
+// Verschiebung des Bildinhalts zwischen zwei Bildern (Kameraschwenk), grob auf halber Auflösung
+// prev = Verschiebung beim letzten Bild: Die Kamera schwenkt gleichmäßig, große Sprünge sind unwahrscheinlich
+function shift(a, b, prev = 0) {
+  const sw = FW >> 1, sh = FH >> 1;
+  const half = (g) => {
+    const o = new Int16Array(sw * sh);
+    for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) {
+      const i = (y * 2) * FW + x * 2;
+      o[y * sw + x] = (g[i] + g[i + 1] + g[i + FW] + g[i + FW + 1]) >> 2;
+    }
+    return o;
+  };
+  const A = half(a), B = half(b);
+  let best = Infinity, bx = 0, by = 0;
+  const MX = 40, MY = 4;
+  for (let dy = -MY; dy <= MY; dy++) {
+    for (let dx = -MX; dx <= MX; dx++) {
+      let s = 0, c = 0;
+      for (let y = 6; y < sh - 6; y += 2) {
+        const yy = y + dy;
+        if (yy < 0 || yy >= sh) continue;
+        for (let x = 2; x < sw - 2; x += 2) {
+          const xx = x + dx;
+          if (xx < 0 || xx >= sw) continue;
+          const d = Math.abs(A[y * sw + x] - B[yy * sw + xx]); s += d < 40 ? d : 40; c++;   // gedeckelt: Spieler stören weniger
+        }
+      }
+      if (c > 120) { s = s / c + 0.03 * Math.max(0, Math.abs(dx - prev / 2) - 8) + 0.2 * Math.abs(dy); if (s < best) { best = s; bx = dx; by = dy; } }
+    }
+  }
+  return { dx: bx * 2, dy: by * 2 };
+}
+
+// ------------------------------------------------------------------ Analyse über das ganze Video
+export function createAnalyzer({ myColor }) {
+  const match = colorMatcher(hexToRgb(myColor));
+  let prev = null, cam = 0, lastDx = 0;
+  const frames = [];
+  return {
+    // ein Analysebild hinzufügen (Zeit t in Sekunden)
+    push(t, rgba) {
+      const cur = prep(rgba, match);
+      let dx = 0, dy = 0, motion = 0, mx = FW / 2, myStatic = 0, myStaticX = 0, myCount = 0;
+      for (let i = 0; i < cur.mine.length; i++) myCount += cur.mine[i];
+      if (prev) {
+        ({ dx, dy } = shift(prev.gray, cur.gray, lastDx));
+        lastDx = dx;
+        cam -= dx;                          // Inhalt wandert nach links = Kamera schwenkt nach rechts
+        let moving = 0, sx = 0;
+        for (let y = 4; y < FH - 4; y++) {
+          const py = y - dy;
+          if (py < 0 || py >= FH) continue;
+          for (let x = 4; x < FW - 4; x++) {
+            const px = x - dx;
+            if (px < 0 || px >= FW) continue;
+            const i = y * FW + x, j = py * FW + px;
+            if (Math.abs(cur.gray[i] - prev.gray[j]) > 28) { moving++; sx += x; }
+            if (cur.mine[i] && prev.mine[j]) { myStatic++; myStaticX += x; }
+          }
+        }
+        motion = moving / (FW * FH);
+        if (moving > 12) mx = sx / moving;
+        if (myStatic) myStaticX /= myStatic;
+      }
+      // Ort des Spiels in „Eis-Koordinaten“ (Bildpunkte seit Beginn): Kamera + Bewegungsschwerpunkt
+      // Teamfarbe je Bildspalte (für den Torwart: steht immer an derselben Stelle auf dem Eis)
+      const cols = new Uint8Array(FW);
+      for (let x = 0; x < FW; x++) { let c = 0; for (let y = 0; y < FH; y++) c += cur.mine[y * FW + x]; cols[x] = c > 255 ? 255 : c; }
+      frames.push({ t, cam, pos: cam + (mx - FW / 2), motion, myCount, myStatic, myStaticPos: cam + (myStaticX - FW / 2), dx, cols });
+      prev = cur;
+    },
+    frames: () => frames,
+    finish: () => evaluate(frames)
+  };
+}
+
+// Kennzahlen → Ereignisse
+export function evaluate(frames, opts = {}) {
+  const out = { offense: [], defense: [], faceoffs: [], goals: [], segments: [] };
+  if (frames.length < 10) return out;
+  const n = frames.length;
+  const med = (arr) => { const s = arr.slice().sort((a, b) => a - b); return s.length ? s[s.length >> 1] : 0; };
+  const pct = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s.length ? s[Math.min(s.length - 1, Math.max(0, Math.round(p * (s.length - 1))))] : 0; };
+
+  // geglättete Bewegung
+  const mot = frames.map((f, i) => {
+    let s = 0, c = 0;
+    for (let k = Math.max(1, i - 2); k <= Math.min(n - 1, i + 2); k++) { s += frames[k].motion; c++; }
+    return c ? s / c : 0;
+  });
+  const active = med(mot.filter((m) => m > 0));
+  const still = (i) => mot[i] < active * 0.38;
+
+  // ---- Abschnitte (Drittel): getrennt durch lange Ruhe (≥ 120 s, z. B. Drittelpause/Eisbereitung)
+  const segs = [];
+  let segStart = 0, quietFrom = -1;
+  for (let i = 0; i < n; i++) {
+    if (still(i)) { if (quietFrom < 0) quietFrom = i; }
+    else {
+      if (quietFrom >= 0 && frames[i].t - frames[quietFrom].t >= 120) {
+        if (quietFrom > segStart) segs.push([segStart, quietFrom]);
+        segStart = i;
+      }
+      quietFrom = -1;
+    }
+  }
+  segs.push([segStart, quietFrom >= 0 && frames[n - 1].t - frames[quietFrom].t >= 120 ? quietFrom : n - 1]);
+
+  for (const [a, b] of segs) {
+    if (frames[b].t - frames[a].t < 60) continue;
+    // ---- Ort 0 (links) … 1 (rechts), mit gleitendem Bereich (±90 s), damit Fehler beim Schwenk nicht wachsen
+    const r = new Array(b - a + 1);
+    for (let i = a; i <= b; i++) {
+      let lo = i, hi = i;
+      while (lo > a && frames[i].t - frames[lo - 1].t <= 90) lo--;
+      while (hi < b && frames[hi + 1].t - frames[i].t <= 90) hi++;
+      const win = []; for (let k = lo; k <= hi; k++) if (!still(k)) win.push(frames[k].pos);
+      if (win.length < 8) { r[i - a] = 0.5; continue; }
+      const L = pct(win, 0.03), R = pct(win, 0.97);
+      r[i - a] = R - L < 20 ? 0.5 : Math.min(1, Math.max(0, (frames[i].pos - L) / (R - L)));
+    }
+    // ---- Spielrichtung über den eigenen Torwart: Er steht (anders als die Feldspieler) fast immer an derselben
+    // Stelle auf dem Eis. Für jede Stelle wird gezählt, wie oft dort Teamfarbe zu sehen ist, wenn die Stelle im Bild ist.
+    // Am Ende mit der „treuesten“ Teamfarbe steht das eigene Tor.
+    const posAct = []; for (let i = a; i <= b; i++) if (!still(i)) posAct.push(frames[i].pos);
+    const gL = pct(posAct, 0.03), gR = pct(posAct, 0.97);
+    const BIN = 3, hits = new Map(), seen = new Map();
+    for (let i = a; i <= b; i++) {
+      const f = frames[i];
+      if (still(i) || !f.cols) continue;
+      for (let x = 0; x < FW; x += 1) {
+        const k = Math.round((f.cam + x - FW / 2) / BIN);
+        seen.set(k, (seen.get(k) || 0) + 1);
+        if (f.cols[x] >= 2) hits.set(k, (hits.get(k) || 0) + 1);
+      }
+    }
+    let left = 0, right = 0;
+    for (const [k, nSeen] of seen) {
+      if (nSeen < 15) continue;
+      const ratio = (hits.get(k) || 0) / nSeen;
+      const rr = gR - gL < 20 ? 0.5 : (k * BIN - gL) / (gR - gL);
+      if (rr < 0.25) left = Math.max(left, ratio); else if (rr > 0.75) right = Math.max(right, ratio);
+    }
+    const sure = Math.abs(left - right) / Math.max(1, left + right);
+    const attackRight = opts.attackRight != null ? opts.attackRight : left >= right;   // eigenes Tor links -> greift rechts an
+    out.segments.push({ start: frames[a].t, end: frames[b].t, attackRight, sure });
+
+    // ---- offensiv / defensiv: Spiel im Angriffs- bzw. Verteidigungsdrittel (geglättet, mindestens 4 s)
+    const zoneOf = (rr) => (rr > 0.66 ? (attackRight ? 'off' : 'def') : rr < 0.34 ? (attackRight ? 'def' : 'off') : 'mid');
+    const zones = [];
+    for (let i = a; i <= b; i++) {
+      const w = []; for (let k = Math.max(a, i - 3); k <= Math.min(b, i + 3); k++) w.push(r[k - a]);
+      zones.push(still(i) ? 'stop' : zoneOf(med(w)));
+    }
+    let cur = null, from = 0;
+    const close = (i) => {
+      if (cur === 'off' || cur === 'def') {
+        const s = frames[a + from].t, e = frames[a + i - 1].t;
+        if (e - s >= 4) (cur === 'off' ? out.offense : out.defense).push({ start: s, end: e });
+      }
+    };
+    for (let i = 0; i < zones.length; i++) {
+      let z = zones[i];
+      if (z === 'stop' && cur && cur !== 'stop') z = cur;           // kurze Ruhe unterbricht nicht
+      if (z !== cur) { close(i); cur = z; from = i; }
+    }
+    close(zones.length);
+    // kurze Lücken (< 3 s) zwischen gleichen Phasen zusammenfügen
+    for (const list of [out.offense, out.defense]) {
+      for (let k = list.length - 1; k > 0; k--) if (list[k].start - list[k - 1].end < 3) { list[k - 1].end = list[k].end; list.splice(k, 1); }
+    }
+
+    // ---- Bullys: Ruhe ≥ 5 s, danach schlagartig Bewegung
+    let first = true, qStart = -1;
+    for (let i = a; i <= b; i++) {
+      if (still(i)) { if (qStart < 0) qStart = i; continue; }
+      if (qStart >= 0) {
+        const pause = frames[i].t - frames[qStart].t;
+        const burst = mot[Math.min(b, i + 2)] > active * 0.7;
+        if (pause >= 5 && burst) {
+          const rr = r[i - a];
+          const side = rr > 0.5 ? 'rechts' : 'links';
+          const zone = Math.abs(rr - 0.5) < 0.09 ? 'Mitte' : zoneOf(rr) === 'off' ? 'Angriffsdrittel' : zoneOf(rr) === 'def' ? 'Verteidigungsdrittel' : 'neutrale Zone';
+          const fo = { t: frames[i].t, zone, side, pause };
+          out.faceoffs.push(fo);
+          // ---- Tor-Vorschlag: Mittelbully, das nicht das erste im Abschnitt (Drittelbeginn) ist.
+          // Ein Mittelbully gibt es fast nur nach einem Tor (selten auch nach einer Fehlentscheidung) – darum Vorschlag.
+          // Nach dem Tor wird oft gejubelt (Bewegung!), die Ruhe vor dem Bully kann also kurz sein.
+          if (zone === 'Mitte' && !first) {
+            // Wer war kurz vor der Unterbrechung im Angriff?
+            let off = 0, def = 0;
+            for (let k = Math.max(a, qStart - 40); k < qStart; k++) { const z = zones[k - a]; if (z === 'off') off++; else if (z === 'def') def++; }
+            // Torzeitpunkt: letzte Spielphase vor der Unterbrechung (Jubel kann bis zu ~40 s dauern)
+            let k = qStart - 1;
+            while (k > a && frames[qStart].t - frames[k].t < 45 && zones[k - a] !== 'off' && zones[k - a] !== 'def') k--;
+            const goalT = zones[k - a] === 'off' || zones[k - a] === 'def' ? frames[k].t : frames[qStart].t;
+            out.goals.push({ t: goalT, mine: off >= def, sure: Math.abs(off - def) / Math.max(1, off + def), pause });
+          }
+          first = false;
+        }
+      }
+      qStart = -1;
+    }
+  }
+  return out;
+}
+
+// ------------------------------------------------------------------ Bilder aus dem Video holen (Browser)
+// Holt nacheinander kleine Bilder per Springen im Video. Funktioniert am PC und auf dem iPad.
+export async function* grabFrames(url, { start = 0, end = Infinity, step = STEP, signal } = {}) {
+  const v = document.createElement('video');
+  v.muted = true; v.preload = 'auto'; v.playsInline = true; v.crossOrigin = 'anonymous';   // sonst darf TAGGO die Bilder am PC nicht auslesen
+  v.src = url;
+  await new Promise((res, rej) => {
+    v.addEventListener('loadeddata', res, { once: true });
+    v.addEventListener('error', () => rej(new Error('Das Video lässt sich nicht öffnen.')), { once: true });
+  });
+  const c = document.createElement('canvas'); c.width = FW; c.height = FH;
+  const g = c.getContext('2d', { willReadFrequently: true });
+  const stop = Math.min(end, v.duration || 0);
+  try {
+    for (let t = start; t < stop; t += step) {
+      if (signal && signal.aborted) return;
+      await new Promise((res) => {
+        let done = false;
+        const fin = () => { if (!done) { done = true; res(); } };
+        v.addEventListener('seeked', fin, { once: true });
+        setTimeout(fin, 4000);
+        v.currentTime = t;
+      });
+      g.drawImage(v, 0, 0, FW, FH);
+      yield { t, data: g.getImageData(0, 0, FW, FH).data, duration: stop };
+    }
+  } finally {
+    v.removeAttribute('src'); v.load();
+  }
+}
+
+// Farbe an einer Stelle eines Bildes (für „Trikotfarbe im Video antippen“): Mittelwert 5×5
+export function sampleColor(videoEl, nx, ny) {
+  const c = document.createElement('canvas');
+  c.width = videoEl.videoWidth; c.height = videoEl.videoHeight;
+  const g = c.getContext('2d', { willReadFrequently: true });
+  g.drawImage(videoEl, 0, 0);
+  const x = Math.round(nx * c.width), y = Math.round(ny * c.height), r = Math.max(2, Math.round(c.width / 400));
+  const d = g.getImageData(Math.max(0, x - r), Math.max(0, y - r), 2 * r + 1, 2 * r + 1).data;
+  let R = 0, G = 0, B = 0, k = 0;
+  for (let i = 0; i < d.length; i += 4) { R += d[i]; G += d[i + 1]; B += d[i + 2]; k++; }
+  const h = (v) => Math.round(v / k).toString(16).padStart(2, '0');
+  return '#' + h(R) + h(G) + h(B);
+}

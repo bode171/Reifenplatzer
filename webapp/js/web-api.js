@@ -3,7 +3,7 @@
 // was dort der Hauptprozess macht: Speichern, Videos öffnen, Export.
 (function () {
   'use strict';
-  var WEB_VERSION = '1.9.0 · Stand 12.12., 12:06';
+  var WEB_VERSION = '1.10.0 · Stand 12.12., 15:33';
 
   // ---------------------------------------------------------------- Speicher (IndexedDB)
   var dbp = null, mem = { kv: {}, videos: {} }, noDb = false;
@@ -487,7 +487,13 @@
     },
     licenseStatus: function () { return LIC.status(); },
     licenseActivate: function (key) { return LIC.activate(key); },
-    licenseGate: function () { return licenseScreen(false); },
+    licenseGate: function () {
+      return licenseScreen(false).then(function (st) {
+        // danach im Hintergrund die Sperrliste holen; ist der Key gesperrt, wieder die Key-Seite zeigen
+        if (LIC.refreshBlocklist) LIC.refreshBlocklist().then(function (r) { if (r && !r.ok) licenseScreen(false); });
+        return st;
+      });
+    },
     licenseChange: function () { return licenseScreen(true); },
     licenseCopyDevice: function () { return LIC.status().then(function (st) { return copyText(st.device).then(function (ok) { return ok ? st.device : ''; }); }); },
     licenseOpen: function () { return Promise.resolve(true); },
