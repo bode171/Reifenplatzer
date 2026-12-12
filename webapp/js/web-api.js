@@ -496,4 +496,20 @@
     onProgress: function (fn) { progressFns.push(fn); return function () { progressFns = progressFns.filter(function (f) { return f !== fn; }); }; }
   };
   try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
+  // iPad/iPhone vom Home-Bildschirm: Die Statusleiste liegt über der Seite. Meldet iOS dafür keinen Abstand,
+  // wird oben Platz in Höhe der Statusleiste gelassen.
+  try {
+    var ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    if (ios && navigator.standalone === true) {
+      var fixTop = function () {
+        var probe = document.createElement('div');
+        probe.style.cssText = 'position:fixed;top:0;left:0;visibility:hidden;padding-top:env(safe-area-inset-top,0px)';
+        document.body.appendChild(probe);
+        var top = parseFloat(getComputedStyle(probe).paddingTop) || 0;
+        probe.remove();
+        if (top < 20) document.documentElement.style.setProperty('--sat', '24px');
+      };
+      if (document.body) fixTop(); else document.addEventListener('DOMContentLoaded', fixTop);
+    }
+  } catch (e) {}
 })();

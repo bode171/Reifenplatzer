@@ -1,7 +1,12 @@
 /* TAGGO Web – Ergänzungen für Tablet und Handy (Touch). Das Aussehen kommt aus src/styles.css. */
 html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
 body.web { -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent;
-  padding: env(safe-area-inset-top, 0) env(safe-area-inset-right, 0) env(safe-area-inset-bottom, 0) env(safe-area-inset-left, 0); box-sizing: border-box; }
+  /* oben: Platz für die Statusleiste von iOS (Uhrzeit, Akku); --sat setzt web-api.js, falls iOS keinen Wert meldet */
+  padding: var(--sat, env(safe-area-inset-top, 0px)) env(safe-area-inset-right, 0px) calc(env(safe-area-inset-bottom, 0px) * 0.5) env(safe-area-inset-left, 0px);
+  box-sizing: border-box; display: flex; flex-direction: column; }
+/* Arbeitsfläche füllt genau den Rest unter der Kopfleiste (auch wenn die Kopfleiste kleiner ist oder umbricht) */
+body.web > .topbar { flex: 0 0 auto; }
+body.web > main { flex: 1 1 auto; height: auto; min-height: 0; }
 canvas { touch-action: none; }
 .stage, .stage video { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 button, .tag-btn, .clip-row, .pres-clip { touch-action: manipulation; }
