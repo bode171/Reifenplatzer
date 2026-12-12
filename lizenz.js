@@ -36,6 +36,20 @@ const EPOCH = Date.UTC(2020, 0, 1);
 const FOREVER = 0xFFFF;
 const ID_SALT = 3;                 // Prüfzeichen der Geräte-ID (anders als bei CoachD, damit nichts verwechselt wird)
 
+// ---------- Sperrliste ----------
+// Gesperrte Keys stehen (nur als Prüfsumme, ohne Namen) in einer Datei auf GitHub. Der Keygen lädt sie hoch,
+// TAGGO liest sie beim Start, wenn Internet da ist. Die zuletzt gelesene Liste wird gespeichert (gilt auch offline).
+const SPERR_URL = 'https://raw.githubusercontent.com/bode171/TAGGO/sperrliste/sperrliste.json';
+// Kennung eines Keys für die Sperrliste (aus dem Key in Normalform, siehe decodeKey().key)
+function keyId(canonicalKey) {
+  return crypto.createHash('sha256').update('TAGGO-Key|' + canonicalKey).digest('hex').slice(0, 16);
+}
+// Sperrliste aus dem Netz prüfen: nur 16-stellige Kennungen übernehmen
+function parseBlocklist(obj) {
+  const arr = obj && Array.isArray(obj.gesperrt) ? obj.gesperrt : null;
+  return arr ? arr.filter((x) => /^[0-9a-f]{16}$/.test(x)) : null;
+}
+
 // ---------- Crockford-Base32 ----------
 function b32clean(text) {
   return String(text || '').toUpperCase().replace(/O/g, '0').replace(/[IL]/g, '1').split('').filter((c) => B32.includes(c)).join('');
@@ -252,6 +266,10 @@ function createLicense(dataDir, backupDir = process.env.TAGGO_LIZENZ_SICHERUNG |
   function check(key, now = Date.now()) {
     const d = decodeKey(key);
     if (!d.ok) return d;
+    const blocked = load().sperrliste || [];
+    if (blocked.includes(keyId(d.key))) {
+      return { ...d, ok: false, blocked: true, reason: 'Diese Lizenz wurde vom Hersteller gesperrt. Bitte beim Hersteller melden oder einen neuen Key eingeben.' };
+    }
     if (d.device && normDeviceCode(d.device) !== device()) {
       return { ...d, ok: false, wrongDevice: true, reason: `Dieser Key gehört zu einem anderen Gerät (${d.device}). Die Geräte-ID dieses Computers ist ${device()}. Bitte beim Hersteller einen Key für dieses Gerät anfordern.` };
     }
@@ -271,6 +289,15 @@ function createLicense(dataDir, backupDir = process.env.TAGGO_LIZENZ_SICHERUNG |
       const r = check(cur.key);
       if (r.ok) { cur.lastSeen = Math.max(cur.lastSeen || 0, Date.now()); save(cur); }
       return r;
+    },
+    // Sperrliste aus dem Netz übernehmen (list = Array von Kennungen). Liefert den neuen Status.
+    applyBlocklist(list) {
+      if (!Array.isArray(list)) return this.status();
+      const cur = load();
+      cur.sperrliste = list;
+      cur.sperrStand = new Date().toISOString();
+      save(cur);
+      return this.status();
     },
     // neuen Key prüfen und speichern
     activate(key) {
@@ -292,4 +319,4 @@ function fmtDate(iso) {
   return `${d}.${m}.${y}`;
 }
 
-module.exports = { createLicense, decodeKey, fmtDate, normDeviceCode, deviceCodeProblem, makeKeyV2, b32clean, idFromSource, machineId };
+module.exports = { SPERR_URL, keyId, parseBlocklist, createLicense, decodeKey, fmtDate, normDeviceCode, deviceCodeProblem, makeKeyV2, b32clean, idFromSource, machineId };

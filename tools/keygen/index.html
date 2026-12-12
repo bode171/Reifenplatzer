@@ -61,11 +61,12 @@
     <section class="card grow">
       <div class="row between">
         <h2>Ausgestellte Keys <span class="muted small">(Doppelklick kopiert den Key)</span></h2>
+        <span id="online" class="online muted small"></span>
         <input id="search" placeholder="Suchen …" autocomplete="off">
       </div>
       <div class="tablewrap">
         <table>
-          <thead><tr><th>Name</th><th>Geräte-ID</th><th>Ausgestellt</th><th>Gültig bis</th><th>Status</th><th>Key</th></tr></thead>
+          <thead><tr><th>Name</th><th>Geräte-ID</th><th>Ausgestellt</th><th>Gültig bis</th><th>Status</th><th>Key</th><th></th></tr></thead>
           <tbody id="rows"></tbody>
         </table>
         <div id="empty" class="muted empty hidden">Noch keine Keys ausgestellt.</div>
@@ -76,6 +77,7 @@
       <div class="row">
         <button id="csv">Als CSV exportieren …</button>
         <button id="backup">Sichern (USB-Stick) …</button>
+        <button id="ghBtn">GitHub-Zugang …</button>
       </div>
       <div class="row">
         <span class="muted small">Lizenz-Ordner: <a href="#" id="folder"></a></span>
@@ -83,6 +85,27 @@
       </div>
     </footer>
   </main>
+  <div id="ghDlg" class="dlg-back hidden">
+    <div class="dlg">
+      <h2>GitHub-Zugang für die Sperrliste</h2>
+      <p class="muted">Gesperrte Keys landen in einer Liste auf GitHub (nur Prüfsummen, keine Namen). TAGGO liest sie beim Start.
+        Damit der Keygen die Liste hochladen darf, braucht er einmalig einen Zugang (Token):</p>
+      <ol>
+        <li>Auf GitHub angemeldet <a href="#" id="ghLink">diese Seite öffnen</a> (Settings → Developer settings → Fine-grained tokens) und <b>Generate new token</b>.</li>
+        <li><b>Token name:</b> TAGGO-Keygen · <b>Expiration:</b> 1 Jahr (oder länger, falls angeboten)</li>
+        <li><b>Repository access:</b> <i>Only select repositories</i> → <b>TAGGO</b></li>
+        <li><b>Permissions:</b> unter <i>Repository permissions</i> bei <b>Contents</b> → <b>Read and write</b></li>
+        <li>Unten <b>Generate token</b>, den Token (beginnt mit <code>github_pat_</code>) kopieren und hier einfügen:</li>
+      </ol>
+      <input id="ghToken" class="mono" type="password" placeholder="github_pat_…" autocomplete="off" spellcheck="false">
+      <div id="ghMsg" class="msg"></div>
+      <div class="row between">
+        <button id="ghRemove">Zugang entfernen</button>
+        <div class="row"><button id="ghCancel">Schließen</button><button id="ghSave" class="primary">Prüfen &amp; speichern</button></div>
+      </div>
+      <p class="muted small">Der Token wird verschlüsselt nur auf diesem PC gespeichert. Läuft er ab, einfach einen neuen erstellen und hier einfügen.</p>
+    </div>
+  </div>
   <div id="toast" class="toast hidden"></div>
   <script src="keygen.js"></script>
 </body>

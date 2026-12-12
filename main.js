@@ -7,7 +7,7 @@ const fs = require('fs');
 const os = require('os');
 const { spawn } = require('child_process');
 const { Readable } = require('stream');
-const { createLicense } = require('./lizenz');
+const { createLicense, SPERR_URL, parseBlocklist } = require('./lizenz');
 
 // Eigene Protokolle:
 //  rpapp://   liefert die Oberfläche aus (nötig, damit die Programm-Module geladen werden dürfen)
@@ -236,12 +236,29 @@ function sendProgress(payload) {
 let license = null;
 const lic = () => (license = license || createLicense(dataDir()));
 // Nur das Nötige an die Oberfläche geben (nicht den Key selbst)
-const publicInfo = (r) => ({ ok: !!r.ok, name: r.name || '', expires: r.expiresText || '', daysLeft: r.daysLeft, reason: r.reason || '', none: !!r.none, expired: !!r.expired, wrongDevice: !!r.wrongDevice, device: lic().deviceCode(), boundDevice: r.device || '' });
+const publicInfo = (r) => ({ blocked: !!r.blocked, ok: !!r.ok, name: r.name || '', expires: r.expiresText || '', daysLeft: r.daysLeft, reason: r.reason || '', none: !!r.none, expired: !!r.expired, wrongDevice: !!r.wrongDevice, device: lic().deviceCode(), boundDevice: r.device || '' });
 
 function loadStartPage(change = false) {
   const st = lic().status();
   win.loadURL(st.ok && !change ? 'rpapp://app/index.html' : 'rpapp://app/lizenz.html' + (change ? '?aendern=1' : ''));
 }
+// Sperrliste aus dem Netz holen (ohne Internet: die zuletzt geholte Liste gilt weiter)
+async function refreshBlocklist() {
+  try {
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), 10000);
+    const res = await fetch(SPERR_URL + '?t=' + Date.now(), { signal: ctl.signal, cache: 'no-store' });
+    clearTimeout(t);
+    if (!res.ok) return;
+    const list = parseBlocklist(await res.json());
+    if (!list) return;
+    const st = lic().applyBlocklist(list);
+    if (!st.ok && win && !win.isDestroyed() && win.webContents.getURL().includes('/index.html')) loadStartPage();
+  } catch (e) { /* kein Internet – egal */ }
+}
+setTimeout(refreshBlocklist, 3000);
+setInterval(refreshBlocklist, 6 * 3600 * 1000);
+
 // Läuft das Programm lange (über Mitternacht), regelmäßig nachprüfen
 setInterval(() => {
   if (!win || win.isDestroyed()) return;

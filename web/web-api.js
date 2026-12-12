@@ -487,7 +487,13 @@
     },
     licenseStatus: function () { return LIC.status(); },
     licenseActivate: function (key) { return LIC.activate(key); },
-    licenseGate: function () { return licenseScreen(false); },
+    licenseGate: function () {
+      return licenseScreen(false).then(function (st) {
+        // danach im Hintergrund die Sperrliste holen; ist der Key gesperrt, wieder die Key-Seite zeigen
+        if (LIC.refreshBlocklist) LIC.refreshBlocklist().then(function (r) { if (r && !r.ok) licenseScreen(false); });
+        return st;
+      });
+    },
     licenseChange: function () { return licenseScreen(true); },
     licenseCopyDevice: function () { return LIC.status().then(function (st) { return copyText(st.device).then(function (ok) { return ok ? st.device : ''; }); }); },
     licenseOpen: function () { return Promise.resolve(true); },

@@ -3,7 +3,7 @@
 // Der private Schlüssel liegt im Lizenz-Ordner (Standard: Dokumente\Reifenplatzer-Lizenz), NIE im Code-Ordner.
 'use strict';
 
-const { app, BrowserWindow, ipcMain, dialog, clipboard, shell, Menu } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, clipboard, shell, Menu, safeStorage } = require('electron');
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
@@ -14,6 +14,8 @@ const CONFIG = () => path.join(app.getPath('userData'), 'einstellungen.json');
 const KEYFILE = 'privater-schluessel.pem';
 const DB = 'lizenzen.json';
 const CSV = 'ausgestellte-lizenzen.csv';
+const SPERR = 'sperrliste.json';                 // gesperrte Keys mit Namen (nur hier lokal)
+const REPO = 'bode171/TAGGO';                    // dorthin (Zweig "sperrliste") geht die öffentliche Liste – nur Prüfsummen
 
 let win = null;
 let folder = null;
@@ -62,18 +64,77 @@ function migrateCsv() {
 function writeCsv(rows, file) {
   const esc = (v) => String(v == null ? '' : v).replace(/[;\r\n]/g, ' ');
   const head = 'Name;Geräte-ID;Ausgestellt;Gültig bis;Status;Key';
-  const body = rows.map((r) => [r.name, r.device || 'ohne Gerät', r.issued, r.until || 'unbegrenzt', statusOf(r), r.key].map(esc).join(';'));
+  const bl = blockedIds();
+  const body = rows.map((r) => [r.name, r.device || 'ohne Gerät', r.issued, r.until || 'unbegrenzt', statusOf(r, bl), r.key].map(esc).join(';'));
   fs.writeFileSync(file, '﻿' + [head, ...body].join('\r\n') + '\r\n', 'utf8');
 }
 
-function statusOf(r) {
+// ---------- Sperrliste ----------
+const sperrFile = () => path.join(folder, SPERR);
+const loadSperr = () => readJson(sperrFile(), { gesperrt: [], hochgeladen: '', ausstehend: false });
+const saveSperr = (s) => writeJson(sperrFile(), s);
+const idOf = (key) => { const d = L.decodeKey(key); return d.ok ? L.keyId(d.key) : null; };
+function blockedIds() { return new Set(loadSperr().gesperrt.map((x) => x.id)); }
+
+function getToken() {
+  const enc = readJson(CONFIG(), {}).githubToken;
+  if (!enc) return '';
+  try { return safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(Buffer.from(enc, 'base64')) : Buffer.from(enc, 'base64').toString('utf8'); } catch (e) { return ''; }
+}
+function setToken(tok) {
+  const enc = tok ? (safeStorage.isEncryptionAvailable() ? safeStorage.encryptString(tok) : Buffer.from(tok, 'utf8')).toString('base64') : '';
+  writeJson(CONFIG(), { ...readJson(CONFIG(), {}), githubToken: enc });
+}
+async function gh(token, method, url, body) {
+  const res = await fetch('https://api.github.com' + url, {
+    method,
+    headers: { Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'TAGGO-Keygen', 'Content-Type': 'application/json' },
+    body: body ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(20000)
+  });
+  let j = null; try { j = await res.json(); } catch (e) { /* leer */ }
+  return { status: res.status, j };
+}
+// Öffentliche Liste (nur Prüfsummen) als eigenen Zweig "sperrliste" ins Repo schreiben
+async function uploadSperr() {
+  const token = getToken();
+  const sp = loadSperr();
+  if (!token) { sp.ausstehend = true; saveSperr(sp); return { ok: false, noToken: true, text: 'Noch kein GitHub-Zugang eingerichtet – die Sperre gilt erst, wenn sie hochgeladen ist.' }; }
+  try {
+    const content = JSON.stringify({ v: 1, stand: new Date().toISOString(), gesperrt: [...new Set(sp.gesperrt.map((x) => x.id))].sort() }, null, 1) + '\n';
+    const ref = await gh(token, 'GET', `/repos/${REPO}/git/ref/heads/sperrliste`);
+    if (ref.status === 401) throw new Error('Der GitHub-Zugang ist ungültig oder abgelaufen.');
+    const parent = ref.status === 200 ? ref.j.object.sha : null;
+    const tree = await gh(token, 'POST', `/repos/${REPO}/git/trees`, { tree: [{ path: 'sperrliste.json', mode: '100644', type: 'blob', content }] });
+    if (tree.status !== 201) throw new Error(tree.status === 403 || tree.status === 404 ? 'Der GitHub-Zugang darf nicht ins Repo TAGGO schreiben (Berechtigung „Contents: Read and write“ fehlt).' : 'GitHub-Fehler ' + tree.status);
+    const commit = await gh(token, 'POST', `/repos/${REPO}/git/commits`, { message: 'Sperrliste aktualisiert (TAGGO-Keygen)', tree: tree.j.sha, parents: parent ? [parent] : [] });
+    if (commit.status !== 201) throw new Error('GitHub-Fehler ' + commit.status);
+    const upd = parent
+      ? await gh(token, 'PATCH', `/repos/${REPO}/git/refs/heads/sperrliste`, { sha: commit.j.sha, force: true })
+      : await gh(token, 'POST', `/repos/${REPO}/git/refs`, { ref: 'refs/heads/sperrliste', sha: commit.j.sha });
+    if (upd.status !== 200 && upd.status !== 201) throw new Error('GitHub-Fehler ' + upd.status);
+    sp.ausstehend = false; sp.hochgeladen = new Date().toISOString(); saveSperr(sp);
+    return { ok: true };
+  } catch (e) {
+    sp.ausstehend = true; saveSperr(sp);
+    return { ok: false, text: e.name === 'TimeoutError' || /fetch failed/.test(e.message) ? 'Kein Internet – die Sperrliste wird beim nächsten Mal hochgeladen.' : e.message };
+  }
+}
+function onlineState() {
+  const sp = loadSperr();
+  return { token: !!getToken(), hochgeladen: sp.hochgeladen || '', ausstehend: !!sp.ausstehend, anzahl: sp.gesperrt.length };
+}
+
+function statusOf(r, blocked) {
+  if (blocked && blocked.has(idOf(r.key))) return 'gesperrt';
   if (!r.until) return 'aktiv';
   const [y, m, d] = r.until.split('-').map(Number);
   return new Date(y, m - 1, d, 23, 59, 59).getTime() < Date.now() ? 'abgelaufen' : 'aktiv';
 }
 
 function state() {
-  return { folder, hasKey: !!priv, rows: priv ? loadDb().map((r) => ({ ...r, status: statusOf(r) })) : [] };
+  const bl = priv ? blockedIds() : new Set();
+  return { folder, hasKey: !!priv, online: priv ? onlineState() : null, rows: priv ? loadDb().map((r) => ({ ...r, status: statusOf(r, bl) })) : [] };
 }
 
 // ---------- Fenster ----------
@@ -126,6 +187,43 @@ ipcMain.handle('kg:issue', (e, { name, device, mode, until }) => {
   return { ok: true, row: { ...row, status: statusOf(row) } };
 });
 
+// Key aus der Liste löschen (funktioniert beim Kunden weiter – dafür gibt es Sperren)
+ipcMain.handle('kg:delete', (e, key) => {
+  const rows = loadDb().filter((r) => r.key !== key);
+  writeJson(dbFile(), rows);
+  try { writeCsv(rows, path.join(folder, CSV)); } catch (err) { /* egal */ }
+  return state();
+});
+// Key sperren oder entsperren, dann die Liste hochladen
+ipcMain.handle('kg:block', async (e, { key, on }) => {
+  const id = idOf(key);
+  if (!id) return { ...state(), error: 'Dieser Key lässt sich nicht lesen.' };
+  const sp = loadSperr();
+  const row = loadDb().find((r) => r.key === key) || {};
+  sp.gesperrt = sp.gesperrt.filter((x) => x.id !== id);
+  if (on) sp.gesperrt.push({ id, name: row.name || '', device: row.device || '', datum: new Date().toISOString().slice(0, 10) });
+  sp.ausstehend = true;
+  saveSperr(sp);
+  const up = await uploadSperr();
+  return { ...state(), upload: up };
+});
+ipcMain.handle('kg:upload', async () => ({ ...state(), upload: await uploadSperr() }));
+// GitHub-Zugang prüfen und speichern
+ipcMain.handle('kg:setToken', async (e, tok) => {
+  tok = String(tok || '').trim();
+  if (!tok) { setToken(''); return { ok: true, removed: true, state: state() }; }
+  try {
+    const r = await gh(tok, 'GET', `/repos/${REPO}`);
+    if (r.status === 401) return { ok: false, text: 'Der Zugang wird von GitHub nicht angenommen. Bitte den Token noch einmal komplett kopieren.' };
+    if (r.status !== 200) return { ok: false, text: 'Mit diesem Zugang ist das Repo TAGGO nicht erreichbar (bei „Repository access“ TAGGO auswählen).' };
+    if (r.j && r.j.permissions && !r.j.permissions.push) return { ok: false, text: 'Der Zugang darf nur lesen. Bitte bei „Contents“ die Berechtigung „Read and write“ geben.' };
+  } catch (err) { return { ok: false, text: 'Keine Verbindung zu GitHub – Internet prüfen.' }; }
+  setToken(tok);
+  const up = await uploadSperr();
+  return { ok: up.ok, text: up.ok ? '' : up.text, state: state() };
+});
+ipcMain.handle('kg:openUrl', (e, url) => { if (/^https:\/\/github\.com\//.test(url)) shell.openExternal(url); return true; });
+
 ipcMain.handle('kg:copy', (e, text) => { clipboard.writeText(String(text || '')); return true; });
 
 ipcMain.handle('kg:csv', async () => {
@@ -175,5 +273,10 @@ ipcMain.handle('kg:chooseFolder', async () => {
 
 ipcMain.handle('kg:openFolder', () => { shell.openPath(folder); return true; });
 
-app.whenReady().then(() => { loadFolder(); createWindow(); });
+app.whenReady().then(() => {
+  loadFolder();
+  createWindow();
+  // Sperrliste, die noch nicht hochgeladen werden konnte, jetzt nachholen
+  if (priv && loadSperr().ausstehend && getToken()) uploadSperr();
+});
 app.on('window-all-closed', () => app.quit());

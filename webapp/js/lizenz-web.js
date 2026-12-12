@@ -19,6 +19,8 @@
   var FOREVER = 0xFFFF;
   var ID_SALT = 3;
   var CLOCK_TOLERANCE = 2 * DAY;
+  // Sperrliste (wie lizenz.js): gesperrte Keys als Prüfsumme, vom Keygen auf GitHub hochgeladen
+  var SPERR_URL = 'https://raw.githubusercontent.com/bode171/TAGGO/sperrliste/sperrliste.json';
 
   // ---------- Base32 (Crockford) ----------
   function b32clean(text) {
@@ -125,6 +127,16 @@
     });
   }
 
+  function keyId(canonicalKey) {
+    return sha('SHA-256', new TextEncoder().encode('TAGGO-Key|' + canonicalKey)).then(function (h) {
+      return Array.prototype.map.call(h.slice(0, 8), function (x) { return ('0' + x.toString(16)).slice(-2); }).join('');
+    });
+  }
+  function parseBlocklist(obj) {
+    var arr = obj && Array.isArray(obj.gesperrt) ? obj.gesperrt : null;
+    return arr ? arr.filter(function (x) { return /^[0-9a-f]{16}$/.test(x); }) : null;
+  }
+
   // ---------- Key lesen ----------
   function dayToIso(n) { return new Date(EPOCH + n * DAY).toISOString().slice(0, 10); }
   var BAD = 'Der Key ist unvollständig oder hat einen Tippfehler. Bitte den Key noch einmal komplett kopieren und einfügen.';
@@ -199,6 +211,16 @@
     function check(key, cur, now) {
       return decodeKey(key).then(function (d) {
         if (!d.ok) return d;
+        return keyId(d.key).then(function (id) {
+          if ((cur.sperrliste || []).indexOf(id) >= 0) {
+            return Object.assign({}, d, { ok: false, blocked: true, reason: 'Diese Lizenz wurde vom Hersteller gesperrt. Bitte beim Hersteller melden oder einen neuen Key eingeben.' });
+          }
+          return checkRest(d, cur, now);
+        });
+      });
+    }
+    function checkRest(d, cur, now) {
+      return Promise.resolve().then(function () {
         if (normDeviceCode(d.device) !== cur.device) {
           return Object.assign({}, d, { ok: false, wrongDevice: true, reason: 'Dieser Key gehört zu einem anderen Gerät (' + d.device + '). Die Geräte-ID hier ist ' + cur.device + '. Bitte einen Key für diese ID anfordern.' });
         }
@@ -209,7 +231,7 @@
       });
     }
     function pub(r, cur) {
-      return { ok: !!r.ok, none: !!r.none, expired: !!r.expired, wrongDevice: !!r.wrongDevice, reason: r.reason || '',
+      return { ok: !!r.ok, blocked: !!r.blocked, none: !!r.none, expired: !!r.expired, wrongDevice: !!r.wrongDevice, reason: r.reason || '',
         name: r.name || '', expires: r.expiresText || '', daysLeft: r.daysLeft == null ? 0 : r.daysLeft, device: cur.device };
     }
 
@@ -224,6 +246,20 @@
             return pub(r, cur);
           });
         });
+      },
+      // Sperrliste übernehmen (Array von Kennungen)
+      applyBlocklist: function (list) {
+        var self = this;
+        if (!Array.isArray(list)) return self.status();
+        return load().then(function (cur) { cur.sperrliste = list; cur.sperrStand = new Date().toISOString(); return save(cur); }).then(function () { return self.status(); });
+      },
+      // Sperrliste aus dem Netz holen und übernehmen; ohne Internet bleibt die letzte Liste
+      refreshBlocklist: function () {
+        var self = this;
+        if (typeof fetch !== 'function') return Promise.resolve(null);
+        return fetch(SPERR_URL + '?t=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (j) { var list = parseBlocklist(j); return list ? self.applyBlocklist(list) : null; })
+          .catch(function () { return null; });
       },
       activate: function (key, now) {
         now = now || Date.now();
@@ -244,7 +280,7 @@
     return p[2] + '.' + p[1] + '.' + p[0];
   }
 
-  var api = { createLicense: createLicense, decodeKey: decodeKey, verify: verify, fmtDate: fmtDate, normDeviceCode: normDeviceCode };
+  var api = { keyId: keyId, parseBlocklist: parseBlocklist, createLicense: createLicense, decodeKey: decodeKey, verify: verify, fmtDate: fmtDate, normDeviceCode: normDeviceCode };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.TaggoLizenz = api;
 })(typeof window !== 'undefined' ? window : globalThis);

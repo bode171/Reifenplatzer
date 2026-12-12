@@ -62,6 +62,12 @@ async function t(name, fn) { await fn(); n++; console.log('  ok  ' + name); }
     }
   });
 
+  await t('Sperrlisten-Kennung ist im Browser und im Programm gleich', async () => {
+    for (const k of [V2, V2_FOREVER]) assert.strictEqual(await W.keyId((await W.decodeKey(k)).key), L.keyId(L.decodeKey(k).key));
+    assert.deepStrictEqual(W.parseBlocklist({ gesperrt: ['0123456789abcdef', 'kaputt', 5] }), ['0123456789abcdef']);
+    assert.strictEqual(W.parseBlocklist({}), null);
+  });
+
   const lic = W.createLicense(store);
   const st0 = await lic.status();
   const mine = st0.device;
@@ -99,6 +105,13 @@ async function t(name, fn) { await fn(); n++; console.log('  ok  ' + name); }
       const forever = L.makeKeyV2(priv, { name: 'Web-Test', device: mine, until: null });
       const f = await lic.activate(forever);
       assert.ok(f.ok && f.expires === '' && f.daysLeft === 99999);
+      // gesperrt -> abgelehnt, auch nach Neustart; entsperrt -> geht wieder
+      const id = L.keyId(L.decodeKey(forever).key);
+      const b = await lic.applyBlocklist(['0000000000000000', id]);
+      assert.ok(!b.ok && b.blocked, 'gesperrt');
+      assert.ok((await W.createLicense(store).status()).blocked, 'gesperrt nach Neustart');
+      assert.ok(!(await W.createLicense(store).activate(forever)).ok, 'gesperrten Key nicht neu annehmen');
+      assert.ok((await W.createLicense(store).applyBlocklist([])).ok, 'entsperrt');
     });
   } else {
     console.log('  --  Test mit eigenem Key übersprungen (kein privater Schlüssel auf diesem PC)');

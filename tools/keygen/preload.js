@@ -10,5 +10,10 @@ contextBridge.exposeInMainWorld('kg', {
   backup: call('kg:backup'),
   loadBackup: call('kg:loadBackup'),
   chooseFolder: call('kg:chooseFolder'),
-  openFolder: call('kg:openFolder')
+  openFolder: call('kg:openFolder'),
+  remove: call('kg:delete'),
+  block: call('kg:block'),
+  upload: call('kg:upload'),
+  setToken: call('kg:setToken'),
+  openUrl: call('kg:openUrl')
 });

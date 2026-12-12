@@ -87,6 +87,11 @@ try {
       assert.ok(L.createLicense(dataDir, backupDir).status().ok, 'nach Neustart/Update');
       fs.rmSync(dataDir, { recursive: true }); fs.mkdirSync(dataDir);
       assert.ok(L.createLicense(dataDir, backupDir).status().ok, 'nach Deinstallieren (Sicherung)');
+      const id = L.keyId(L.decodeKey(key).key);
+      assert.ok(L.createLicense(dataDir, backupDir).applyBlocklist([id]).blocked, 'gesperrt');
+      assert.ok(L.createLicense(dataDir, backupDir).status().blocked, 'gesperrt nach Neustart');
+      assert.ok(!L.createLicense(dataDir, backupDir).activate(key).ok, 'gesperrten Key nicht neu annehmen');
+      assert.ok(L.createLicense(dataDir, backupDir).applyBlocklist(['0000000000000000']).ok, 'entsperrt');
     });
   } else {
     console.log('  --  Test mit eigenem Key übersprungen (kein privater Schlüssel auf diesem PC)');
