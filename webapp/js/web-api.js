@@ -3,7 +3,7 @@
 // was dort der Hauptprozess macht: Speichern, Videos öffnen, Export.
 (function () {
   'use strict';
-  var WEB_VERSION = '1.9.0 · Stand 12.12., 11:58';
+  var WEB_VERSION = '1.9.0 · Stand 12.12., 12:00';
 
   // ---------------------------------------------------------------- Speicher (IndexedDB)
   var dbp = null, mem = { kv: {}, videos: {} }, noDb = false;
@@ -536,7 +536,12 @@
   function applyLayout() {
     if (!document.body) return;
     var root = document.documentElement, set = layoutSetting(), top;
-    if (set === 'auto') top = (isIOS2 && isApp() && envTop() < 20) ? 24 : 0;
+    if (set === 'auto') {
+      // 56 = auf dem iPad ausprobiert (Statusleiste samt milchigem Bereich darunter, Dezember 2026)
+      var scrH = window.innerWidth > window.innerHeight ? Math.min(screen.width, screen.height) : Math.max(screen.width, screen.height);
+      var fullScreen = window.innerHeight >= scrH - 30;   // kein Safari-Balken oben -> läuft als App
+      top = (isIOS2 && (isApp() || fullScreen) && envTop() < 20) ? 56 : 0;
+    }
     else top = set;
     layNow = { top: top, mode: set };
     if (top > 0) {
